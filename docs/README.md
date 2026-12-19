@@ -16,7 +16,10 @@ holds the detailed guides:
 | [SECURITY.md](SECURITY.md) | Token handling, trust boundary, prompt injection from card content, least privilege. |
 
 Example files live in [`examples/`](../examples): a French brief template and a complete
-Hermes configuration. Minimal config reference: [`config/config.toml.example`](../config/config.toml.example).
+Hermes configuration. The generic Hermes skill (Kan board protocol) is in
+[`templates/hermes/kan-board-operations/SKILL.md`](../templates/hermes/kan-board-operations/SKILL.md)
+and is installed by `install.sh`. Minimal config reference:
+[`config/config.toml.example`](../config/config.toml.example).
 
 ---
 

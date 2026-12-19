@@ -87,6 +87,30 @@ else
   echo "installed $CONFIG_DIR/brief.md.tmpl (edit to fit your protocol and language)"
 fi
 
+# Hermes skill template: the default orchestrator command preloads -s kan-board-operations.
+SKILL_SRC="$SRC/templates/hermes/kan-board-operations/SKILL.md"
+SKILL_DEST="$CONFIG_DIR/skills/kan-board-operations/SKILL.md"
+run mkdir -p "$(dirname "$SKILL_DEST")"
+if [ -f "$SKILL_DEST" ]; then
+  echo "keeping existing $SKILL_DEST"
+else
+  run install -m 644 "$SKILL_SRC" "$SKILL_DEST"
+  echo "installed $SKILL_DEST"
+fi
+hermes_home="${HERMES_HOME:-$HOME/.hermes}"
+if [ -d "$hermes_home/skills" ]; then
+  hermes_skill="$hermes_home/skills/productivity/kan-board-operations/SKILL.md"
+  if [ -f "$hermes_skill" ]; then
+    echo "keeping existing Hermes skill $hermes_skill"
+  else
+    run mkdir -p "$(dirname "$hermes_skill")"
+    run install -m 644 "$SKILL_SRC" "$hermes_skill"
+    echo "installed Hermes skill $hermes_skill"
+  fi
+else
+  echo "Hermes not detected under $hermes_home: skill template available at $SKILL_DEST"
+fi
+
 if [ "$WITH_SYSTEMD" = 1 ]; then
   if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
     unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
@@ -116,6 +140,7 @@ Installed kan-agent-watch v0.1.0
   config:   $CONFIG_DIR/config.toml
   env:      $CONFIG_DIR/kan.env
   template: $CONFIG_DIR/brief.md.tmpl
+  skill:    $CONFIG_DIR/skills/kan-board-operations/SKILL.md (Hermes protocol template)
   workdir:  $HOME/kan-agent-workspace (orchestrator cwd and worktrees; configurable)
 
 kan-agent-watch by Wahid Rouhli: https://www.wahidrouhli.com

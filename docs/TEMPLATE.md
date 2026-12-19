@@ -4,6 +4,15 @@ The brief is the only input your orchestrator gets from the watcher. It is rende
 `brief_template` (default `~/.config/kan-agent-watch/brief.md.tmpl`) on every launch, so
 you can change the protocol without touching the watcher.
 
+Two documents split the instructions:
+
+- **the brief** (`brief.md.tmpl`, shipped, rendered per launch): what changed on this
+  card, the trigger list, the lock path and the mandatory isolation rules;
+- **the skill** (`templates/hermes/kan-board-operations/SKILL.md`, shipped, preloaded
+  with `-s kan-board-operations` in the default Hermes command): the durable protocol
+  for operating on the Kan board (REST routes, claim, comments, PR, report, review,
+  lock release). See [ORCHESTRATORS.md](ORCHESTRATORS.md#shipped-hermes-skill).
+
 The shipped template is in English and written for Hermes + a Kan workflow with an
 "In progress" step, a worktree rule and a lock file. A French variant is provided in
 [`examples/brief.fr.md.tmpl`](../examples/brief.fr.md.tmpl). Copy, adapt, or write your

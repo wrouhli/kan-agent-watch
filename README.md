@@ -54,6 +54,10 @@ kan.bn board list ──poll──▶ kan-agent-watch ──brief + lock──�
   are never auto-titled.
 - **Dry-run mode.** `--dry-run` (or a `DRY_RUN` marker in the state directory) logs what it
   would trigger and never launches anything.
+- **Shipped protocol template.** A generic Hermes skill
+  (`templates/hermes/kan-board-operations/SKILL.md`, installed by `install.sh`) documents
+  the Kan REST routes and the card routine, so the default `-s kan-board-operations`
+  works out of the box.
 - **Helpers.** `card-worktree` creates or reuses an isolated git worktree per card; the
   brief template tells the orchestrator to work there and never in the shared clone.
 
@@ -179,7 +183,7 @@ Full guides live in [`docs/`](docs/README.md):
 - [Install](docs/INSTALL.md): prerequisites, installer options, systemd, cron/launchd, upgrade.
 - [Configuration](docs/CONFIGURATION.md): every `config.toml` key.
 - [Architecture](docs/ARCHITECTURE.md): tick lifecycle, trigger rules, locks, concurrency, failure modes.
-- [Orchestrators](docs/ORCHESTRATORS.md): Hermes, Claude Code, Codex, custom scripts.
+- [Orchestrators](docs/ORCHESTRATORS.md): Hermes, Claude Code, Codex, custom scripts, plus the shipped Hermes Kan skill.
 - [Executors](docs/EXECUTORS.md): worktrees and parallel execution agents.
 - [Brief template](docs/TEMPLATE.md): placeholders and writing your own protocol.
 - [Operations](docs/OPERATIONS.md): monitoring, state, recovery, backups, upgrades.

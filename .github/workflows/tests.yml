@@ -35,10 +35,13 @@ jobs:
           python-version: "3.12"
       - name: Installer sandbox smoke test
         run: |
+          mkdir -p "$RUNNER_TEMP/kaw-home/.hermes/skills"
           HOME="$RUNNER_TEMP/kaw-home" bash install.sh --no-systemd
           test -x "$RUNNER_TEMP/kaw-home/.local/bin/kan-agent-watch"
           test -x "$RUNNER_TEMP/kaw-home/.local/bin/card-worktree"
           test -f "$RUNNER_TEMP/kaw-home/.config/kan-agent-watch/config.toml"
+          test -f "$RUNNER_TEMP/kaw-home/.config/kan-agent-watch/skills/kan-board-operations/SKILL.md"
+          test -f "$RUNNER_TEMP/kaw-home/.hermes/skills/productivity/kan-board-operations/SKILL.md"
           test -d "$RUNNER_TEMP/kaw-home/kan-agent-workspace"
           "$RUNNER_TEMP/kaw-home/.local/bin/kan-agent-watch" --version
           "$RUNNER_TEMP/kaw-home/.local/bin/kan-agent-watch" \

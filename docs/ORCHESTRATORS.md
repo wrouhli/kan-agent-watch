@@ -58,6 +58,29 @@ If your brief keeps that command, the session is renamed in `state.db` (`title_s
 so you can find it later. Titles are unique in Hermes' store, which is why the watcher
 suffixes the title with the trigger time.
 
+### Shipped Hermes skill
+
+The default command preloads `-s kan-board-operations`; the repository ships a generic
+version of that skill:
+[`templates/hermes/kan-board-operations/SKILL.md`](../templates/hermes/kan-board-operations/SKILL.md).
+It documents the Kan REST routes the orchestrator uses, the card routine (read,
+claim, comment, worktree delegation, PR, report, move to review), lock removal and the
+guard rails.
+
+`install.sh` copies it to `~/.config/kan-agent-watch/skills/kan-board-operations/SKILL.md`
+and, when `~/.hermes/skills` exists, installs it to
+`~/.hermes/skills/productivity/kan-board-operations/SKILL.md` unless a skill of that name
+is already there (your own version is kept). Manual install:
+
+```sh
+mkdir -p ~/.hermes/skills/productivity/kan-board-operations
+cp templates/hermes/kan-board-operations/SKILL.md \
+   ~/.hermes/skills/productivity/kan-board-operations/SKILL.md
+```
+
+Adapt column names ("In progress", "In review") and commands to your own board; the
+shipped copy is a working default.
+
 ## Claude Code as orchestrator
 
 Claude Code has a headless print mode (`claude -p`) that reads a prompt from stdin or the

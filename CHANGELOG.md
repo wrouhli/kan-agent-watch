@@ -7,6 +7,10 @@ All notable changes to kan-agent-watch are documented here.
 - README and docs position kan-agent-watch as the self-hosted companion for the
   open-source Kan ([kanbn/kan](https://github.com/kanbn/kan)), with a self-hosted setup
   section in the install guide.
+- Shipped Hermes Kan protocol skill template
+  (`templates/hermes/kan-board-operations/SKILL.md`), installed by `install.sh` into the
+  config dir and into `~/.hermes/skills/productivity/kan-board-operations/` when Hermes
+  is present (existing skill kept).
 
 ## 0.1.0
 
