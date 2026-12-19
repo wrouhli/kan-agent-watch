@@ -1,0 +1,12 @@
+[Unit]
+Description=kan-agent-watch (Kan board to orchestrator dispatcher)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=@WATCHER@ --config @CONFIG@
+TimeoutStartSec=90
+
+[Install]
+WantedBy=default.target

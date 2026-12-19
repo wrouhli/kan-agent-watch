@@ -1,0 +1,47 @@
+# Déclenchement automatique Kan
+
+- Carte : {{card_ref}} · publicId `{{card_public_id}}` · {{card_title}}
+- Board : {{board_name}} (`{{board_public_id}}`), liste « {{ready_list_name}} » (`{{ready_list_public_id}}`)
+- Déclenché le {{triggered_at}} par kan-agent-watch.
+- Activités déclencheuses en attente : {{trigger_count}}
+
+## Activités déclencheuses depuis le dernier traitement
+
+{{triggers}}
+
+## Consigne
+
+Applique ton protocole Kan pour cette carte.
+Tout premier geste, pour nommer la session dans l'historique (copie la commande telle quelle) :
+
+    {{home}}/.local/bin/hermes sessions rename "$HERMES_SESSION_ID" {{session_title_shell}}
+
+Si la commande échoue, ignore et continue la routine.
+
+Relis la carte complète et toutes ses activités (toutes les pages) avant d'agir.
+Avant tout travail long : déplace la carte vers « En cours » et poste un commentaire court
+(ce que tu lances, qui, quoi).
+Une issue et une branche déjà préparées ne sont pas une prise en charge : c'est l'état normal d'une carte prête.
+Ne renonce que si une session tourne réellement sur cette carte ; dans ce cas commente ce que tu constates et rends la main.
+La carte est déjà dans la liste prête : ne la recrée pas, ne la déplace pas en arrière.
+
+## Isolation git (obligatoire)
+
+Plusieurs cartes d'un même board et d'un même dépôt peuvent tourner en même temps.
+Ne travaille jamais dans le clone partagé `~/projects/<repo>` : `git switch`, changement de branche,
+édition de fichier, commit et reset y sont interdits. Lecture seule uniquement : `git fetch`, `git log`,
+`git show`, `gh`.
+Crée un worktree dédié à cette carte et travaille dedans :
+
+    {{worktree_helper}} ~/projects/<repo> <branche-de-la-carte> {{card_ref}}
+
+La commande imprime le chemin du worktree (sous `{{worktree_root}}/{{card_ref}}/wt-<repo>`) et le réutilise s'il existe.
+Lance les agents d'exécution (Claude Code, Codex, autre CLI) avec ce worktree comme répertoire de travail,
+et fais commits, push et PR depuis ce worktree.
+Carte sans changement de dépôt (vérification, commentaire, Kan seul) : ignore cette section.
+
+## Verrou
+
+À la fin de ta routine, succès ou blocage, supprime le verrou : `rm -f {{lock_path}}`.
+C'est ce qui autorise le prochain déclenchement automatique sur cette carte.
+Ne touche à aucune autre carte que celle-ci.

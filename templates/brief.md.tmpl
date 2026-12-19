@@ -1,0 +1,44 @@
+# Automatic Kan dispatch
+
+- Card: {{card_ref}} · publicId `{{card_public_id}}` · {{card_title}}
+- Board: {{board_name}} (`{{board_public_id}}`), ready list "{{ready_list_name}}" (`{{ready_list_public_id}}`)
+- Triggered at {{triggered_at}} by kan-agent-watch.
+- Pending trigger activities: {{trigger_count}}
+
+## Trigger activities since the last run
+
+{{triggers}}
+
+## Instructions
+
+Apply your Kan protocol for this card (the section referenced by your orchestrator prompt).
+First action, so the session is named in the history (copy the command as-is):
+
+    {{home}}/.local/bin/hermes sessions rename "$HERMES_SESSION_ID" {{session_title_shell}}
+
+If the command fails, ignore it and continue the routine.
+
+Read the full card and every page of its activities before acting.
+Before any long work: move the card to "In progress" and post a short comment (what you launch, who, what).
+A prepared issue and branch are not a claim: that is the normal state of a ready card.
+Only yield if a session is really running on this card; in that case comment what you see and stop.
+The card is already in the ready list: do not recreate it, do not move it backwards.
+Load your Kan board skill before acting.
+
+## Git isolation (mandatory)
+
+Several cards of the same board and repository may run at the same time.
+Never work in the shared clone `~/projects/<repo>`: `git switch`, branch checkouts, file edits, commits and resets are forbidden there. Read-only only: `git fetch`, `git log`, `git show`, `gh`.
+Create a dedicated worktree for this card and work inside it:
+
+    {{worktree_helper}} ~/projects/<repo> <card-branch> {{card_ref}}
+
+The command prints the worktree path (under `{{worktree_root}}/{{card_ref}}/wt-<repo>`) and reuses it when it already exists.
+Launch execution agents (Claude Code, Codex, another CLI) with their working directory set to that worktree and do commits, push and PR from there. See `docs/EXECUTORS.md` in the kan-agent-watch repository for launch snippets.
+Card without repository changes (verification, comment, Kan only): ignore this section.
+
+## Lock
+
+At the end of your routine, success or blocker, remove the lock: `rm -f {{lock_path}}`.
+That is what allows the next automatic trigger on this card.
+Do not touch any card other than this one.

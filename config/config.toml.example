@@ -1,0 +1,42 @@
+# kan-agent-watch configuration
+# Copy to ~/.config/kan-agent-watch/config.toml and adjust.
+# Placeholders in paths and command: {home} = user home; {brief} = generated brief path.
+
+# timezone = "Europe/Paris"   # optional, default: system local time
+
+[kan]
+base_url = "https://kan.example.com"     # or leave empty and set KAN_BASE_URL in env_file
+token_env = "KAN_API_TOKEN"              # variable read from the environment first, then env_file
+env_file = "~/.config/kan-agent-watch/kan.env"   # KEY=VALUE lines (mode 600), e.g. KAN_API_TOKEN=...
+workspace_slug = "my-workspace"
+ready_list_prefixes = ["ready for agent", "pret pour agent", "prêt pour agent"]
+exclude_board_keywords = ["invoice", "facturation"]
+trigger_user_emails = ["you@example.com"]
+orchestrator_email = "hermes@example.com"   # account the orchestrator runs as; empty = no entry trigger
+card_ref_prefix = "KON-"
+
+[watch]
+state_dir = "~/.local/state/kan-agent-watch"
+workspace = "~/kan-agent-workspace"   # working directory of orchestrator sessions (created by install.sh)
+quiet_seconds = 45                 # quiet window before an orchestrator-placed card triggers
+lock_stale_minutes = 120           # lock expiry when no unit/pid is known
+unit_start_grace_seconds = 45      # grace before a dead unit/pid lock is considered stale
+actors_max_age_days = 7            # workspace members cache
+max_parallel = 3                   # orchestrator sessions at once, all boards
+max_board_parallel = 1             # orchestrator sessions at once per board (raise for same-repo parallelism)
+page_limit = 100
+max_pages = 20
+
+[orchestrator]
+# Any CLI works: the brief path replaces {brief}. Default here: Hermes Agent.
+command = ["{home}/.local/bin/hermes", "chat", "--query-file", "{brief}", "--oneshot", "-s", "kan-board-operations"]
+path = "{home}/.local/bin:{home}/bin:/usr/local/bin:/usr/bin:/bin"
+runner = "auto"                    # auto | systemd | subprocess (auto: systemd when available)
+unit_prefix = "kan-hermes-"        # systemd unit prefix (also logged as orchestrator name)
+runtime_max_seconds = 7200         # systemd runner only
+spawn_timeout_seconds = 30
+brief_template = "~/.config/kan-agent-watch/brief.md.tmpl"
+
+[execution]
+worktree_helper = "{home}/.local/bin/card-worktree"
+worktree_root = "~/kan-agent-workspace/tmp"

@@ -1,0 +1,960 @@
+#!/usr/bin/env python3
+"""kan-agent-watch: poll a kan.bn list and dispatch an orchestrator session per ready card.
+
+Read-only towards Kan: it only issues GET requests. When a card sitting in a "ready for
+agent" list shows an activity newer than its cursor (any activity from a trigger user,
+or the card entering the list via the orchestrator: created there or moved into it), the
+watcher writes a brief, takes a per-card lock and launches one orchestrator session
+(Hermes by default, any CLI through `[orchestrator].command`). The session runs your
+agent protocol and removes the lock when done.
+
+Several orchestrator sessions can run in parallel, bounded by `max_parallel` overall and
+`max_board_parallel` per Kan board. Cards that cannot start yet stay in the ready list
+with their cursor intact and are picked up on a later tick.
+
+Usage:
+    kan-agent-watch [--config PATH] [--dry-run] [--check] [--version]
+
+`--dry-run` (or a `DRY_RUN` marker file in the state dir) detects and logs without
+launching anything and uses its own state file.
+"""
+
+from __future__ import annotations
+
+import argparse
+import fcntl
+import html
+import json
+import os
+import re
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import time
+
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python < 3.11
+    try:
+        import tomli as tomllib  # type: ignore
+    except ModuleNotFoundError:
+        raise SystemExit("kan-agent-watch requires Python 3.11+ (or install the 'tomli' package)")
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any, Iterator
+from zoneinfo import ZoneInfo
+
+VERSION = "0.1.0"
+DEFAULT_CONFIG = "~/.config/kan-agent-watch/config.toml"
+DEFAULT_TZ = ""  # empty = local system timezone
+
+
+# --------------------------------------------------------------------------- config
+
+def expand_path(value: str | Path, home: Path) -> Path:
+    text = str(value).replace("{home}", str(home))
+    return Path(text).expanduser()
+
+
+@dataclass(frozen=True)
+class Config:
+    path: Path
+    home: Path
+    tz_name: str
+
+    # [kan]
+    base_url: str
+    token_env: str
+    env_file: Path
+    workspace_slug: str
+    ready_list_prefixes: tuple[str, ...]
+    exclude_board_keywords: tuple[str, ...]
+    trigger_user_emails: tuple[str, ...]
+    orchestrator_email: str
+    card_ref_prefix: str
+
+    # [watch]
+    state_dir: Path
+    workspace: Path
+    quiet_seconds: int
+    lock_stale_minutes: int
+    unit_start_grace_seconds: int
+    actors_max_age_days: int
+    max_parallel: int
+    max_board_parallel: int
+    page_limit: int
+    max_pages: int
+
+    # [orchestrator]
+    orchestrator_command: tuple[str, ...]
+    orchestrator_path: str
+    orchestrator_runner: str
+    unit_prefix: str
+    runtime_max_seconds: int
+    spawn_timeout_seconds: int
+    brief_template: Path
+
+    # [execution]
+    worktree_helper: str
+    worktree_root: str
+
+    @property
+    def tzinfo(self):
+        return ZoneInfo(self.tz_name) if self.tz_name else datetime.now().astimezone().tzinfo
+
+    @property
+    def state_file(self) -> Path:
+        return self.state_dir / "state.json"
+
+    @property
+    def dryrun_state_file(self) -> Path:
+        return self.state_dir / "state.dryrun.json"
+
+    @property
+    def dry_run_marker(self) -> Path:
+        return self.state_dir / "DRY_RUN"
+
+    @property
+    def lock_dir(self) -> Path:
+        return self.state_dir / "locks"
+
+    @property
+    def brief_dir(self) -> Path:
+        return self.state_dir / "briefs"
+
+    @property
+    def events_log(self) -> Path:
+        return self.state_dir / "events.log"
+
+    @property
+    def flock_file(self) -> Path:
+        return self.state_dir / "watch.lock"
+
+
+def _tuple_of_str(value: Any, default: tuple[str, ...] = ()) -> tuple[str, ...]:
+    if value is None:
+        return default
+    if isinstance(value, str):
+        return (value,)
+    return tuple(str(item) for item in value)
+
+
+def _int(section: dict, key: str, default: int) -> int:
+    try:
+        return int(section.get(key, default))
+    except (TypeError, ValueError):
+        return default
+
+
+def load_config(path: str | Path) -> Config:
+    config_path = Path(path).expanduser()
+    if not config_path.is_file():
+        raise SystemExit(f"config introuvable: {config_path} (copier config/config.toml.example)")
+    with config_path.open("rb") as fh:
+        raw = tomllib.load(fh)
+
+    home = Path.home()
+    kan = raw.get("kan") or {}
+    watch = raw.get("watch") or {}
+    orch = raw.get("orchestrator") or {}
+    execution = raw.get("execution") or {}
+
+    workspace_slug = str(kan.get("workspace_slug") or "").strip()
+    if not workspace_slug:
+        raise SystemExit("config: [kan].workspace_slug est obligatoire")
+    trigger_emails = tuple(e.strip().lower() for e in _tuple_of_str(kan.get("trigger_user_emails")) if e.strip())
+    if not trigger_emails:
+        raise SystemExit("config: [kan].trigger_user_emails est obligatoire (au moins un email)")
+    command = _tuple_of_str(orch.get("command"))
+    if not command:
+        raise SystemExit("config: [orchestrator].command est obligatoire (liste d'arguments, {brief} = chemin du brief)")
+
+    runner = str(orch.get("runner") or "auto").strip().lower()
+    if runner not in ("auto", "systemd", "subprocess"):
+        raise SystemExit("config: [orchestrator].runner doit être auto, systemd ou subprocess")
+
+    default_path = f"{home}/.local/bin:{home}/bin:/usr/local/bin:/usr/bin:/bin"
+    state_dir = expand_path(watch.get("state_dir", "~/.local/state/kan-agent-watch"), home)
+    workspace = expand_path(watch.get("workspace", "~/kan-agent-workspace"), home)
+    template = expand_path(orch.get("brief_template", "~/.config/kan-agent-watch/brief.md.tmpl"), home)
+
+    return Config(
+        path=config_path,
+        home=home,
+        tz_name=str(raw.get("timezone") or DEFAULT_TZ),
+        base_url=str(kan.get("base_url") or "").strip(),
+        token_env=str(kan.get("token_env") or "KAN_API_TOKEN"),
+        env_file=expand_path(kan.get("env_file", "~/.config/kan-agent-watch/kan.env"), home),
+        workspace_slug=workspace_slug,
+        ready_list_prefixes=tuple(
+            name.strip().lower() for name in _tuple_of_str(kan.get("ready_list_prefixes"), ("prêt pour agent", "ready for agent"))
+        ),
+        exclude_board_keywords=tuple(k.strip().lower() for k in _tuple_of_str(kan.get("exclude_board_keywords"))),
+        trigger_user_emails=trigger_emails,
+        orchestrator_email=str(kan.get("orchestrator_email") or "").strip().lower(),
+        card_ref_prefix=str(kan.get("card_ref_prefix") or ""),
+        state_dir=state_dir,
+        workspace=workspace,
+        quiet_seconds=_int(watch, "quiet_seconds", 45),
+        lock_stale_minutes=_int(watch, "lock_stale_minutes", 120),
+        unit_start_grace_seconds=_int(watch, "unit_start_grace_seconds", 45),
+        actors_max_age_days=_int(watch, "actors_max_age_days", 7),
+        max_parallel=_int(watch, "max_parallel", 3),
+        max_board_parallel=_int(watch, "max_board_parallel", 1),
+        page_limit=_int(watch, "page_limit", 100),
+        max_pages=_int(watch, "max_pages", 20),
+        orchestrator_command=command,
+        orchestrator_path=str(orch.get("path") or default_path),
+        orchestrator_runner=runner,
+        unit_prefix=str(orch.get("unit_prefix") or "kan-orchestrator-"),
+        runtime_max_seconds=_int(orch, "runtime_max_seconds", 7200),
+        spawn_timeout_seconds=_int(orch, "spawn_timeout_seconds", 30),
+        brief_template=template,
+        worktree_helper=str(execution.get("worktree_helper") or f"{home}/.local/bin/card-worktree").replace("{home}", str(home)),
+        worktree_root=str(expand_path(execution.get("worktree_root") or "~/kan-agent-workspace/tmp", home)),
+    )
+
+
+def read_env_file(path: Path) -> dict[str, str]:
+    values: dict[str, str] = {}
+    if not path.is_file():
+        return values
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return values
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        if line.startswith("export "):
+            line = line[len("export "):]
+        key, value = line.split("=", 1)
+        values[key.strip()] = value.strip().strip('"').strip("'")
+    return values
+
+
+def load_credentials(cfg: Config) -> tuple[str, str]:
+    env_values = read_env_file(cfg.env_file)
+    base = cfg.base_url or env_values.get("KAN_BASE_URL", "")
+    token = os.environ.get(cfg.token_env) or env_values.get(cfg.token_env, "")
+    base = base.rstrip("/")
+    if not base:
+        raise RuntimeError(f"base URL Kan absente (config [kan].base_url ou KAN_BASE_URL dans {cfg.env_file})")
+    if not token:
+        raise RuntimeError(f"token Kan absent (variable {cfg.token_env} ou fichier {cfg.env_file})")
+    return base, token
+
+
+# --------------------------------------------------------------------------- logging
+
+def now_local(cfg: Config) -> str:
+    return datetime.now(cfg.tzinfo).isoformat(timespec="seconds")
+
+
+def log_event(cfg: Config, text: str) -> None:
+    cfg.state_dir.mkdir(parents=True, exist_ok=True)
+    line = f"{now_local(cfg)} {text}\n"
+    with cfg.events_log.open("a", encoding="utf-8") as fh:
+        fh.write(line)
+    print(line, end="")
+
+
+def err(text: str) -> None:
+    print(f"ERROR {text}", file=sys.stderr)
+
+
+# --------------------------------------------------------------------------- Kan API
+
+class Api:
+    def __init__(self, base: str, token: str, timeout: int = 25):
+        self.base = base.rstrip("/") + "/api/v1"
+        self.token = token
+        self.timeout = timeout
+
+    def get(self, path: str):
+        url = self.base + path
+        proc = subprocess.run(
+            ["curl", "-sS", "--max-time", str(self.timeout),
+             "-H", f"Authorization: Bearer {self.token}",
+             "-w", "\n%{http_code}", url],
+            capture_output=True, text=True,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(f"curl rc={proc.returncode} {proc.stderr.strip()} {path}")
+        body, _, code = proc.stdout.rpartition("\n")
+        try:
+            status = int(code.strip())
+        except ValueError:
+            status = 0
+        if status != 200:
+            raise RuntimeError(f"GET {path} http={status} body={body[:200]}")
+        return json.loads(body)
+
+
+# --------------------------------------------------------------------------- activity parsing
+
+def strip_html(value) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, dict):
+        value = value.get("comment") or value.get("text") or json.dumps(value)
+    text = re.sub(r"<[^>]+>", " ", str(value))
+    text = html.unescape(text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def activity_summary(act: dict) -> str:
+    kind = act.get("type") or "?"
+    bits = []
+    if act.get("comment"):
+        bits.append("comment: " + strip_html(act["comment"])[:600])
+    if act.get("toList"):
+        bits.append("to list " + str((act["toList"] or {}).get("name") or act["toList"]))
+    if act.get("toTitle"):
+        bits.append("title: " + str(act["toTitle"])[:120])
+    if act.get("label"):
+        bits.append("label: " + str((act["label"] or {}).get("name") or act["label"]))
+    if act.get("attachment"):
+        bits.append("attachment")
+    detail = " | ".join(bits)
+    return f"{kind} ({act.get('createdAt')})" + (f": {detail}" if detail else "")
+
+
+def parse_ts(value) -> datetime | None:
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=ZoneInfo("UTC"))
+        return parsed
+    except Exception:
+        return None
+
+
+def is_trigger_activity(act: dict, trigger_ids: set[str], orchestrator_id: str | None,
+                        ready_list_id: str) -> bool:
+    """True when the activity asks for the card to be picked up.
+
+    Any activity of a trigger user counts (comment, move, description...).
+    For the orchestrator, only the card entering the ready list counts (created in
+    that list or moved into it): its own comments and updates never retrigger.
+    Other members never trigger (anti-loop guard).
+    """
+    uid = (act.get("user") or {}).get("id")
+    if uid in trigger_ids:
+        return True
+    if not orchestrator_id or uid != orchestrator_id:
+        return False
+    typ = str(act.get("type") or "")
+    if typ == "card.created":
+        return True
+    if typ == "card.updated.list":
+        to_list = act.get("toList")
+        if isinstance(to_list, dict):
+            return to_list.get("publicId") == ready_list_id
+    return False
+
+
+def entry_is_settled(acts: list[dict], trigger_acts: list[dict], trigger_ids: set[str],
+                     cfg: Config) -> bool:
+    """An entry posed by the orchestrator waits a short quiet window: the orchestrator may
+    still be finishing its setup (labels, member, attachments) and must not be launched twice."""
+    if any((a.get("user") or {}).get("id") in trigger_ids for a in trigger_acts):
+        return True
+    stamps = [parse_ts(a.get("createdAt")) for a in acts]
+    stamps = [s for s in stamps if s is not None]
+    if not stamps:
+        return True
+    return (datetime.now(cfg.tzinfo) - max(stamps)) >= timedelta(seconds=cfg.quiet_seconds)
+
+
+# --------------------------------------------------------------------------- state
+
+def load_state(path: Path) -> dict:
+    if path.exists():
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                data.setdefault("cards", {})
+                data.setdefault("waiting", {})
+                return data
+        except Exception as exc:
+            err(f"unreadable state {path}: {exc}")
+    return {"version": 1, "cards": {}, "waiting": {}}
+
+
+def save_state(path: Path, state: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(state, indent=1, ensure_ascii=False, sort_keys=True), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+# --------------------------------------------------------------------------- Kan board helpers
+
+def resolve_workspace(api: Api, state: dict, cfg: Config) -> tuple[str, dict]:
+    """Return (workspace_public_id, actor_map); actor_map = user.id -> {name, email}."""
+    if state.get("workspace_id") and state.get("actors"):
+        fetched = state.get("actors_fetched_at")
+        if fetched:
+            try:
+                age = datetime.now(cfg.tzinfo) - datetime.fromisoformat(fetched)
+                emails = {a.get("email") for a in state["actors"].values()}
+                if age < timedelta(days=cfg.actors_max_age_days) and all(e in emails for e in cfg.trigger_user_emails):
+                    return state["workspace_id"], state["actors"]
+            except Exception:
+                pass
+    ws_data = api.get("/workspaces")
+    ws_id = None
+    for entry in ws_data.get("results") or []:
+        ws = entry.get("workspace") or entry
+        if str(ws.get("slug", "")).lower() == cfg.workspace_slug.lower():
+            ws_id = ws.get("publicId")
+            break
+    if not ws_id:
+        raise RuntimeError(f"workspace '{cfg.workspace_slug}' introuvable dans /workspaces")
+    members = api.get(f"/workspaces/{ws_id}/members")
+    actors = {}
+    for member in members.get("results") or []:
+        user = member.get("user") or {}
+        uid = user.get("id")
+        if uid:
+            actors[uid] = {"name": user.get("name") or member.get("email"),
+                           "email": (member.get("email") or user.get("email") or "").lower()}
+    state["workspace_id"] = ws_id
+    state["actors"] = actors
+    state["actors_fetched_at"] = now_local(cfg)
+    return ws_id, actors
+
+
+def list_project_boards(api: Api, ws_id: str, cfg: Config) -> list[dict]:
+    boards = api.get(f"/workspaces/{ws_id}/boards")
+    out = []
+    for board in boards.get("results") or []:
+        name = board.get("name") or ""
+        low = name.lower()
+        if any(keyword in low for keyword in cfg.exclude_board_keywords):
+            continue
+        ready = None
+        for lst in board.get("lists") or []:
+            lname = (lst.get("name") or "").strip().lower()
+            if any(lname.startswith(prefix) for prefix in cfg.ready_list_prefixes):
+                ready = lst
+                break
+        if ready:
+            out.append({"publicId": board["publicId"], "name": name,
+                        "readyListPublicId": ready.get("publicId"),
+                        "readyListName": ready.get("name")})
+    return out
+
+
+def ready_cards(api: Api, board: dict) -> list[dict]:
+    full = api.get(f"/boards/{board['publicId']}?cardView=full")
+    for lst in full.get("lists") or []:
+        if lst.get("publicId") == board["readyListPublicId"]:
+            return list(lst.get("cards") or [])
+    return []
+
+
+def card_activities(api: Api, card_id: str, cfg: Config) -> list[dict]:
+    acts: list[dict] = []
+    cursor = None
+    for _ in range(cfg.max_pages):
+        path = f"/cards/{card_id}/activities?limit={cfg.page_limit}&order=oldest"
+        if cursor:
+            path += f"&cursor={cursor}"
+        page = api.get(path)
+        results = page.get("results") or []
+        acts.extend(results)
+        cursor = page.get("nextCursor")
+        if not cursor or not results:
+            break
+    return acts
+
+
+# --------------------------------------------------------------------------- orchestrator liveness
+
+def resolve_runner(cfg: Config) -> str:
+    if cfg.orchestrator_runner != "auto":
+        return cfg.orchestrator_runner
+    if shutil.which("systemd-run") and Path("/run/systemd/system").exists():
+        return "systemd"
+    return "subprocess"
+
+
+def unit_is_active(unit: str) -> bool:
+    if not shutil.which("systemctl"):
+        return False
+    try:
+        proc = subprocess.run(
+            ["systemctl", "--user", "is-active", unit],
+            capture_output=True, text=True, timeout=10,
+        )
+        return proc.stdout.strip() in ("active", "activating", "reloading")
+    except Exception:
+        return False
+
+
+def pid_is_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
+def parse_unit_names(output: str, prefix: str) -> set[str]:
+    """Base names (without `.service`) of active units starting with *prefix*."""
+    units: set[str] = set()
+    for line in output.splitlines():
+        parts = line.split()
+        if not parts:
+            continue
+        name = parts[0]
+        if name.startswith(prefix) and name.endswith(".service"):
+            units.add(name[: -len(".service")])
+    return units
+
+
+def running_units(cfg: Config) -> set[str]:
+    try:
+        proc = subprocess.run(
+            ["systemctl", "--user", "list-units", "--state=running,activating",
+             "--no-legend", "--plain", "--no-pager", f"{cfg.unit_prefix}*.service"],
+            capture_output=True, text=True, timeout=10,
+        )
+        return parse_unit_names(proc.stdout, cfg.unit_prefix)
+    except Exception:
+        return set()
+
+
+def unit_base(name: str) -> str:
+    return name[: -len(".service")] if name.endswith(".service") else name
+
+
+def iter_card_locks(cfg: Config) -> Iterator[Path]:
+    """Active-format card locks (`<cardPublicId>.json`), excluding `.dead-*` / `.stale-*` archives."""
+    if not cfg.lock_dir.is_dir():
+        return
+    for path in cfg.lock_dir.glob("*.json"):
+        if "." not in path.stem:
+            yield path
+
+
+def lock_is_active(path: Path, cfg: Config) -> tuple[bool, dict | None]:
+    if not path.exists():
+        return False, None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        triggered = datetime.fromisoformat(data.get("triggered_at", ""))
+    except Exception:
+        return False, None
+    if triggered.tzinfo is None:
+        triggered = triggered.replace(tzinfo=cfg.tzinfo)
+    age = datetime.now(cfg.tzinfo) - triggered
+    grace = timedelta(seconds=cfg.unit_start_grace_seconds)
+    unit = data.get("unit")
+    if unit:
+        if unit_is_active(str(unit)):
+            return True, data
+        if age > grace:
+            return False, data
+        return True, data
+    pid = data.get("pid")
+    if pid:
+        try:
+            alive = pid_is_alive(int(pid))
+        except (TypeError, ValueError):
+            alive = False
+        if alive:
+            return True, data
+        if age > grace:
+            return False, data
+        return True, data
+    if age > timedelta(minutes=cfg.lock_stale_minutes):
+        return False, data
+    return True, data
+
+
+def running_orchestrators(cfg: Config) -> tuple[set[str], dict[str, int]]:
+    """Active orchestrator sessions and how many belong to each board.
+
+    Systemd runner: systemd is authoritative for liveness, locks map units to boards.
+    Subprocess runner: live locks (pid alive) are authoritative.
+    """
+    ids: set[str] = set()
+    boards: dict[str, int] = {}
+    runner = resolve_runner(cfg)
+    if runner == "systemd":
+        units = running_units(cfg)
+        ids.update(units)
+        for lock in iter_card_locks(cfg):
+            try:
+                data = json.loads(lock.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            if unit_base(str(data.get("unit") or "")) in units:
+                board_id = str(data.get("board") or "")
+                if board_id:
+                    boards[board_id] = boards.get(board_id, 0) + 1
+        return ids, boards
+    for lock in iter_card_locks(cfg):
+        active, data = lock_is_active(lock, cfg)
+        if active and data:
+            ident = str(data.get("pid") or lock.name)
+            ids.add(ident)
+            board_id = str(data.get("board") or "")
+            if board_id:
+                boards[board_id] = boards.get(board_id, 0) + 1
+    return ids, boards
+
+
+# --------------------------------------------------------------------------- brief
+
+def session_title_for(card: dict, cfg: Config) -> str:
+    """Unique session title: <card ref> · <subject> (<dd/mm hh:mm>), max 100 chars.
+
+    Titles are unique in the session store: the date/time suffix avoids a collision
+    with an earlier session of the same card.
+    """
+    stamp = datetime.now(cfg.tzinfo).strftime("%d/%m %H:%M")
+    number = card.get("cardNumber")
+    ref = f"{cfg.card_ref_prefix}{number}" if number is not None else ""
+    prefix = f"{ref} · " if ref else ""
+    suffix = f" ({stamp})"
+    subject = re.sub(r"\s+", " ", str(card.get("title") or "")).strip()
+    room = 100 - len(prefix) - len(suffix)
+    if room <= 0 or not subject:
+        head = ref if ref else ""
+        return f"{head}{suffix}".strip()[:100]
+    if len(subject) > room:
+        subject = subject[: max(0, room - 1)].rstrip() + "…"
+    return f"{prefix}{subject}{suffix}"
+
+
+def card_ref(card: dict, cfg: Config) -> str:
+    number = card.get("cardNumber")
+    return f"{cfg.card_ref_prefix}{number}" if number is not None else str(card.get("publicId") or "card")
+
+
+def render_template(text: str, values: dict[str, str]) -> str:
+    """Replace `{{name}}` placeholders; unknown placeholders stay visible, single braces untouched."""
+    def repl(match: re.Match) -> str:
+        key = match.group(1)
+        return str(values.get(key, match.group(0)))
+    return re.sub(r"\{\{\s*(\w+)\s*\}\}", repl, text)
+
+
+def brief_values(cfg: Config, card: dict, board: dict, triggers: list[dict], lock_path: Path,
+                 title: str) -> dict[str, str]:
+    ref = card_ref(card, cfg)
+    return {
+        "version": VERSION,
+        "home": str(cfg.home),
+        "card_ref": ref,
+        "card_number": str(card.get("cardNumber") if card.get("cardNumber") is not None else ""),
+        "card_title": str(card.get("title") or ""),
+        "card_public_id": str(card.get("publicId") or ""),
+        "board_name": str(board.get("name") or ""),
+        "board_public_id": str(board.get("publicId") or ""),
+        "ready_list_name": str(board.get("readyListName") or ""),
+        "ready_list_public_id": str(board.get("readyListPublicId") or ""),
+        "workspace": str(cfg.workspace),
+        "state_dir": str(StateDir(cfg)),
+        "lock_path": str(lock_path),
+        "orchestrator_name": cfg.unit_prefix.rstrip("-") or "orchestrator",
+        "triggered_at": now_local(cfg),
+        "trigger_count": str(len(triggers)),
+        "triggers": "\n".join(f"- {activity_summary(act)}" for act in triggers),
+        "session_title": title,
+        "session_title_shell": shlex.quote(title),
+        "worktree_helper": cfg.worktree_helper,
+        "worktree_root": cfg.worktree_root,
+    }
+
+
+def StateDir(cfg: Config) -> Path:  # kept as a function so templates stay simple
+    return cfg.state_dir
+
+
+def build_brief(cfg: Config, card: dict, board: dict, triggers: list[dict], lock_path: Path) -> str:
+    template = cfg.brief_template
+    if not template.is_file():
+        raise RuntimeError(f"brief template introuvable: {template}")
+    title = session_title_for(card, cfg)
+    values = brief_values(cfg, card, board, triggers, lock_path, title)
+    return render_template(template.read_text(encoding="utf-8"), values).rstrip() + "\n"
+
+
+# --------------------------------------------------------------------------- spawn
+
+def spawn_orchestrator(cfg: Config, brief_path: Path, card: dict, card_id: str,
+                       lock: dict) -> tuple[bool, str, dict]:
+    """Launch one orchestrator session; returns (ok, detail, liveness_fields)."""
+    cmd = [arg.format(brief=str(brief_path), home=str(cfg.home)) for arg in cfg.orchestrator_command]
+    runner = resolve_runner(cfg)
+    env_path = cfg.orchestrator_path.replace("{home}", str(cfg.home))
+    if runner == "systemd":
+        unit = str(lock.get("unit"))
+        full = [
+            "systemd-run", "--user", "--collect", "--unit", unit,
+            f"--working-directory={cfg.workspace}",
+            f"--setenv=PATH={env_path}",
+            f"--property=RuntimeMaxSec={cfg.runtime_max_seconds}",
+            *cmd,
+        ]
+        proc = subprocess.run(full, capture_output=True, text=True, timeout=cfg.spawn_timeout_seconds)
+        if proc.returncode != 0:
+            return False, (proc.stderr or proc.stdout or "systemd-run failed").strip()[:300], {}
+        return True, unit, {"unit": unit}
+    env = dict(os.environ)
+    env["PATH"] = env_path
+    log_path = brief_path.with_suffix(".log")
+    try:
+        log = log_path.open("ab")
+        proc = subprocess.Popen(cmd, cwd=str(cfg.workspace), env=env,
+                                stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+    except OSError as exc:
+        return False, str(exc)[:300], {}
+    return True, str(proc.pid), {"pid": proc.pid}
+
+
+# --------------------------------------------------------------------------- tick
+
+def run(dry_run: bool, cfg: Config) -> int:
+    cfg.state_dir.mkdir(parents=True, exist_ok=True)
+    with cfg.flock_file.open("w") as lock_fh:
+        try:
+            fcntl.flock(lock_fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return 0
+        return _run_tick(dry_run, cfg)
+
+
+def _run_tick(dry_run: bool, cfg: Config) -> int:
+    try:
+        base, token = load_credentials(cfg)
+    except RuntimeError as exc:
+        err(str(exc))
+        return 1
+    api = Api(base, token)
+    state_path = cfg.dryrun_state_file if dry_run else cfg.state_file
+    state = load_state(state_path)
+
+    ws_id, actors = resolve_workspace(api, state, cfg)
+    trigger_ids = {uid for uid, a in actors.items() if a.get("email") in cfg.trigger_user_emails}
+    if not trigger_ids:
+        raise RuntimeError(f"aucun utilisateur trouvé pour trigger_user_emails={cfg.trigger_user_emails}")
+    orchestrator_id = next(
+        (uid for uid, a in actors.items() if cfg.orchestrator_email and a.get("email") == cfg.orchestrator_email),
+        None,
+    )
+
+    boards = list_project_boards(api, ws_id, cfg)
+    candidates = []
+    for board in boards:
+        for card in ready_cards(api, board):
+            cid = card["publicId"]
+            entry = state["cards"].get(cid) or {}
+            cursor_at = entry.get("cursor_at")
+            acts = card_activities(api, cid, cfg)
+            triggers = [
+                a for a in acts
+                if is_trigger_activity(a, trigger_ids, orchestrator_id, board["readyListPublicId"])
+                and (not cursor_at or str(a.get("createdAt") or "") > cursor_at)
+            ]
+            if not triggers:
+                continue
+            if not entry_is_settled(acts, triggers, trigger_ids, cfg):
+                continue
+            lock_path = cfg.lock_dir / f"{cid}.json"
+            active, lock_data = lock_is_active(lock_path, cfg) if not dry_run else (False, None)
+            if active:
+                newest = triggers[-1].get("publicId")
+                if state["waiting"].get(cid) != newest:
+                    state["waiting"][cid] = newest
+                    log_event(cfg, f"event=wait_lock card={card_ref(card, cfg)} new_triggers={len(triggers)} lock_age_started={lock_data.get('triggered_at')}")
+                continue
+            stale_note = ""
+            if lock_data is not None and not active and lock_path.exists():
+                unit = lock_data.get("unit")
+                lock_still_active = unit_is_active(str(unit)) if unit else False
+                if unit and not lock_still_active:
+                    stale_dst = cfg.lock_dir / f"{cid}.dead-{int(time.time())}.json"
+                    try:
+                        os.replace(lock_path, stale_dst)
+                    except OSError:
+                        pass
+                    stale_note = (
+                        f"Lock released by the watcher: the previous orchestrator session "
+                        f"(unit {unit}, started {lock_data.get('triggered_at')}) ended without "
+                        "removing the lock. Check the real card state before relaunching."
+                    )
+                    log_event(cfg, f"event=dead_unit card={card_ref(card, cfg)} unit={unit} moved={stale_dst.name}")
+                else:
+                    stale_dst = cfg.lock_dir / f"{cid}.stale-{int(time.time())}.json"
+                    try:
+                        os.replace(lock_path, stale_dst)
+                    except OSError:
+                        pass
+                    stale_note = f"Previous lock expired (started {lock_data.get('triggered_at')}); check the real card state before relaunching."
+                    log_event(cfg, f"event=stale_lock card={card_ref(card, cfg)} moved={stale_dst.name}")
+            candidates.append({"board": board, "card": card, "activities": acts,
+                               "triggers": triggers, "lock_path": lock_path,
+                               "stale_note": stale_note})
+
+    active_ids, board_counts = running_orchestrators(cfg)
+    slots = cfg.max_parallel - len(active_ids)
+
+    for cand in candidates:
+        card = cand["card"]
+        cid = card["publicId"]
+        board = cand["board"]
+        acts = cand["activities"]
+        newest_at = max(str(a.get("createdAt") or "") for a in acts) if acts else None
+        newest_id = acts[-1].get("publicId") if acts else None
+        if dry_run:
+            log_event(cfg, f"event=dry_run_would_trigger card={card_ref(card, cfg)} cid={cid} board={board['name']} new_triggers={len(cand['triggers'])} last={activity_summary(cand['triggers'][-1])[:200]}")
+            state["cards"][cid] = {"cursor_at": newest_at, "cursor_id": newest_id,
+                                   "cursor_at_local": now_local(cfg), "title": card.get("title"),
+                                   "board": board["name"]}
+            state["waiting"].pop(cid, None)
+            save_state(state_path, state)
+            return 0
+        if slots <= 0:
+            key = f"slots:{cid}"
+            if state["waiting"].get(key) != "full":
+                state["waiting"][key] = "full"
+                log_event(cfg, f"event=wait_session card={card_ref(card, cfg)} cid={cid} "
+                               f"({cfg.max_parallel - slots} orchestrator sessions active or launched this tick, max {cfg.max_parallel})")
+            continue
+        board_id = board["publicId"]
+        if board_counts.get(board_id, 0) >= cfg.max_board_parallel:
+            key = f"board:{cid}"
+            if state["waiting"].get(key) != board_id:
+                state["waiting"][key] = board_id
+                log_event(cfg, f"event=wait_board card={card_ref(card, cfg)} cid={cid} board={board['name']} "
+                               "(another session is already running on this board)")
+            continue
+
+        brief = build_brief(cfg, card, board, cand["triggers"], cand["lock_path"])
+        if cand["stale_note"]:
+            brief += f"\n## Watcher note\n\n{cand['stale_note']}\n"
+        cfg.brief_dir.mkdir(parents=True, exist_ok=True)
+        safe_ref = re.sub(r"[^A-Za-z0-9._-]+", "-", card_ref(card, cfg)).strip("-") or cid
+        brief_path = cfg.brief_dir / f"{safe_ref}-{int(time.time())}.md"
+        brief_path.write_text(brief, encoding="utf-8")
+
+        unit = f"{cfg.unit_prefix}{card.get('cardNumber') or cid}-{int(time.time())}"
+        lock = {"card": cid, "cardNumber": card.get("cardNumber"), "board": board["publicId"],
+                "board_name": board["name"], "triggered_at": now_local(cfg),
+                "new_triggers": len(cand["triggers"]), "brief": str(brief_path),
+                "runner": resolve_runner(cfg), "unit": unit}
+        cfg.lock_dir.mkdir(parents=True, exist_ok=True)
+        cand["lock_path"].write_text(json.dumps(lock, indent=1), encoding="utf-8")
+        ok, detail, live_fields = spawn_orchestrator(cfg, brief_path, card, cid, lock)
+        if not ok:
+            try:
+                cand["lock_path"].unlink()
+            except OSError:
+                pass
+            log_event(cfg, f"event=spawn_failed card={card_ref(card, cfg)} cid={cid} error={detail}")
+            save_state(state_path, state)
+            return 1
+        if "pid" in live_fields:
+            lock.pop("unit", None)
+            lock.update(live_fields)
+            cand["lock_path"].write_text(json.dumps(lock, indent=1), encoding="utf-8")
+
+        state["cards"][cid] = {"cursor_at": newest_at, "cursor_id": newest_id,
+                               "cursor_at_local": now_local(cfg), "title": card.get("title"),
+                               "board": board["name"], "last_triggered_at": now_local(cfg),
+                               "session": detail}
+        state["waiting"].pop(cid, None)
+        state["waiting"].pop("session_running", None)
+        state["waiting"].pop(f"slots:{cid}", None)
+        state["waiting"].pop(f"board:{cid}", None)
+        save_state(state_path, state)
+        log_event(cfg, f"event=trigger card={card_ref(card, cfg)} cid={cid} board={board['name']} "
+                       f"new_triggers={len(cand['triggers'])} session={detail} brief={brief_path.name}")
+        slots -= 1
+        board_counts[board_id] = board_counts.get(board_id, 0) + 1
+
+    save_state(state_path, state)
+    return 0
+
+
+# --------------------------------------------------------------------------- CLI
+
+def check(cfg: Config) -> int:
+    errors: list[str] = []
+    print(f"config: {cfg.path}")
+    print(f"version: {VERSION}")
+    print(f"kan workspace: {cfg.workspace_slug}")
+    print(f"ready list prefixes: {', '.join(cfg.ready_list_prefixes)}")
+    print(f"trigger users: {', '.join(cfg.trigger_user_emails)}")
+    print(f"orchestrator account: {cfg.orchestrator_email or '(not set: orchestrator activity never triggers)'}")
+    print(f"orchestrator command: {' '.join(cfg.orchestrator_command)}")
+    print(f"orchestrator runner: {resolve_runner(cfg)} (config: {cfg.orchestrator_runner})")
+    print(f"state dir: {cfg.state_dir}")
+    print(f"brief template: {cfg.brief_template}")
+    print(f"worktree helper: {cfg.worktree_helper}")
+    print(f"parallelism: {cfg.max_parallel} total, {cfg.max_board_parallel} per board")
+    try:
+        base, token = load_credentials(cfg)
+        print(f"kan base url: {base}")
+        print(f"kan token: present ({len(token)} chars, from environment or {cfg.env_file})")
+    except RuntimeError as exc:
+        errors.append(str(exc))
+    if not cfg.brief_template.is_file():
+        errors.append(f"brief template missing: {cfg.brief_template}")
+    if not cfg.workspace.is_dir():
+        errors.append(f"orchestrator workspace missing: {cfg.workspace}")
+    if resolve_runner(cfg) == "systemd" and not shutil.which("systemd-run"):
+        errors.append("runner=systemd but systemd-run is not available")
+    if resolve_runner(cfg) == "subprocess" and not shutil.which(cfg.orchestrator_command[0]):
+        errors.append(f"orchestrator binary not found in PATH: {cfg.orchestrator_command[0]}")
+    for problem in errors:
+        print(f"ERROR: {problem}")
+    print("OK" if not errors else f"{len(errors)} problem(s)")
+    return 0 if not errors else 1
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="kan-agent-watch", description=__doc__.splitlines()[0])
+    parser.add_argument("--config", default=os.environ.get("KAW_CONFIG", DEFAULT_CONFIG),
+                        help=f"path to config.toml (default: {DEFAULT_CONFIG}, env KAW_CONFIG)")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="detect and log only, never launch; uses state.dryrun.json")
+    parser.add_argument("--check", action="store_true", help="validate config and environment, then exit")
+    parser.add_argument("--version", action="version", version=f"kan-agent-watch {VERSION}")
+    args = parser.parse_args(argv)
+
+    cfg = load_config(args.config)
+    if args.check:
+        return check(cfg)
+    dry_run = args.dry_run or cfg.dry_run_marker.exists()
+    try:
+        return run(dry_run, cfg)
+    except Exception as exc:
+        err(f"{type(exc).__name__}: {exc}")
+        try:
+            cfg.state_dir.mkdir(parents=True, exist_ok=True)
+            with cfg.events_log.open("a", encoding="utf-8") as fh:
+                fh.write(f"{now_local(cfg)} event=error error={type(exc).__name__}: {exc}\n")
+        except Exception:
+            pass
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

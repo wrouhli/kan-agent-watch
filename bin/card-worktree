@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# card-worktree <repo-path> <branch> <card-name>
+#
+# Create (or reuse) an isolated git worktree for a Kan card under
+# $KAW_WORKTREE_ROOT/<card-name>/wt-<repo> (default ~/workspace/tmp) and print its
+# absolute path. Idempotent, serialized with flock, never touches the shared clone checkout.
+set -euo pipefail
+
+if [ "$#" -ne 3 ]; then
+  echo "usage: card-worktree <repo-path> <branch> <card-name>" >&2
+  exit 64
+fi
+
+repo_arg="$1"
+branch="$2"
+card="$3"
+
+case "$branch" in
+  ""|*[[:space:]]*) echo "invalid branch: '$branch'" >&2; exit 64 ;;
+esac
+case "$card" in
+  ""|*[!A-Za-z0-9._-]*) echo "invalid card name: '$card' (letters, digits, . _ -)" >&2; exit 64 ;;
+esac
+
+worktree_root="${KAW_WORKTREE_ROOT:-$HOME/workspace/tmp}"
+case "$worktree_root" in
+  "~") worktree_root="$HOME" ;;
+  "~/"*) worktree_root="$HOME/${worktree_root#\~/}" ;;
+esac
+
+worktree_path=$(git -C "$repo_arg" rev-parse --show-toplevel 2>/dev/null) || {
+  echo "not a git repository: $repo_arg" >&2
+  exit 65
+}
+common=$(git -C "$worktree_path" rev-parse --git-common-dir)
+case "$common" in
+  /*) ;;
+  *) common="$worktree_path/$common" ;;
+esac
+main_root=$(cd "$common/.." 2>/dev/null && pwd -P) || {
+  echo "cannot resolve the main clone from $common" >&2
+  exit 65
+}
+repo=$(git -C "$main_root" rev-parse --show-toplevel)
+repo_name=$(basename "$repo")
+target="$worktree_root/$card/wt-$repo_name"
+mkdir -p "$(dirname "$target")"
+
+lock="$worktree_root/.card-worktree.lock"
+exec 9>"$lock"
+flock 9
+
+if [ -e "$target" ]; then
+  cur=$(git -C "$target" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
+  if [ "$cur" = "$branch" ]; then
+    printf '%s\n' "$target"
+    exit 0
+  fi
+  echo "existing worktree $target is on '$cur', not '$branch'" >&2
+  exit 66
+fi
+
+if git -C "$repo" show-ref --verify --quiet "refs/heads/$branch"; then
+  git -C "$repo" worktree add "$target" "$branch" >&2
+elif git -C "$repo" show-ref --verify --quiet "refs/remotes/origin/$branch"; then
+  git -C "$repo" worktree add --track -b "$branch" "$target" "origin/$branch" >&2
+else
+  git -C "$repo" fetch -q origin main >&2 || true
+  if ! git -C "$repo" show-ref --verify --quiet "refs/remotes/origin/main"; then
+    echo "origin/main not found in $repo" >&2
+    exit 67
+  fi
+  git -C "$repo" worktree add -b "$branch" "$target" "origin/main" >&2
+fi
+
+printf '%s\n' "$target"

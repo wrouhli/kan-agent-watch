@@ -1,0 +1,10 @@
+[Unit]
+Description=Run kan-agent-watch every @INTERVAL@ seconds
+
+[Timer]
+OnBootSec=90
+OnUnitActiveSec=@INTERVAL@
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target
