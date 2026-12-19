@@ -1,10 +1,19 @@
 # kan-agent-watch
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Companion for self-hosted Kan](https://img.shields.io/badge/companion-self--hosted%20Kan-6b4fbb)](https://github.com/kanbn/kan)
 [![Author: Wahid Rouhli](https://img.shields.io/badge/author-wahidrouhli.com-0b7285)](https://www.wahidrouhli.com)
 
-A small, dependency-free watcher that turns a [kan.bn](https://kan.bn) board into an
-automation queue for AI agents.
+A small, dependency-free watcher that turns a [Kan](https://github.com/kanbn/kan) board into
+an automation queue for AI agents. Built for the **open-source, self-hosted Kan**: point it
+at your own instance and let your own agents (Hermes Agent, Claude Code, Codex, any CLI)
+pick up cards unattended. It speaks the same REST API as the hosted
+[kan.bn](https://kan.bn) service, so either deployment works.
+
+The hosted kan.bn service ships its own managed agent features and runs them for you.
+Self-hosters run their own agents and need the glue: a dispatcher queue, trigger rules,
+locks, parallelism and git isolation. kan-agent-watch is that glue for the open-source
+[kanbn/kan](https://github.com/kanbn/kan) edition.
 
 It polls the cards sitting in a "ready for agent" list and, when a card shows work to pick
 up, it writes a brief file and launches **one orchestrator session** (Hermes Agent by
@@ -51,7 +60,9 @@ kan.bn board list ──poll──▶ kan-agent-watch ──brief + lock──�
 ## Requirements
 
 - Python 3.11+ (uses `tomllib`; on an older Python install the `tomli` package), bash, git, curl.
-- A kan.bn API token for the workspace (member key, read access is enough to poll).
+- A Kan API token for your workspace (hosted [kan.bn](https://kan.bn) or self-hosted
+  [kanbn/kan](https://github.com/kanbn/kan), see the [Kan documentation](https://docs.kan.bn)).
+  Read access is enough to poll.
 - An orchestrator CLI. The default config assumes
   [Hermes Agent](https://github.com/NousResearch/hermes-agent); anything that accepts a
   file path in its command line works.
@@ -245,6 +256,12 @@ concurrent creations, root override).
 - The watcher never writes to Kan and never launches execution agents itself.
 - Linux systemd and POSIX shells are the tested environment; Windows is not supported.
 - Single watcher per workspace (the flock is per state directory).
+
+## Related
+
+- [kanbn/kan](https://github.com/kanbn/kan): Kan, the open-source Kanban alternative to Trello (AGPLv3)
+- [docs.kan.bn](https://docs.kan.bn): Kan documentation, including deployment and API setup
+- [kan.bn](https://kan.bn): the hosted Kan service
 
 ## Author
 

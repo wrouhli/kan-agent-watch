@@ -17,7 +17,7 @@ Top level:
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `base_url` | string | empty | Kan base URL, e.g. `https://kan.example.com`. When empty, `KAN_BASE_URL` from the env file or environment is used. |
+| `base_url` | string | empty | Kan base URL, e.g. `https://kan.example.com`. Works for hosted [kan.bn](https://kan.bn) and self-hosted [kanbn/kan](https://github.com/kanbn/kan) (REST API `/api/v1`). When empty, `KAN_BASE_URL` from the env file or environment is used. |
 | `token_env` | string | `KAN_API_TOKEN` | Name of the variable holding the API token. Read from the process environment first, then from `env_file`. |
 | `env_file` | path | `~/.config/kan-agent-watch/kan.env` | `KEY=VALUE` file (mode 600) read for `token_env` and `KAN_BASE_URL`. Missing file is tolerated if the environment provides the values. |
 | `workspace_slug` | string | required | kan.bn workspace slug (`GET /workspaces` matches `slug`). |

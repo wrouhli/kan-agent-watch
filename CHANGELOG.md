@@ -2,6 +2,12 @@
 
 All notable changes to kan-agent-watch are documented here.
 
+## Unreleased
+
+- README and docs position kan-agent-watch as the self-hosted companion for the
+  open-source Kan ([kanbn/kan](https://github.com/kanbn/kan)), with a self-hosted setup
+  section in the install guide.
+
 ## 0.1.0
 
 Initial public release.

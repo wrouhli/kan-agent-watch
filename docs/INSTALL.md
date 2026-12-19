@@ -6,7 +6,7 @@
 | --- | --- |
 | Python 3.11+ | Uses `tomllib`. On Python 3.9/3.10 install the `tomli` package (`pip install tomli`) and the watcher falls back to it automatically. |
 | bash, git, curl | `curl` is the HTTP client towards Kan on purpose (see [ARCHITECTURE.md](ARCHITECTURE.md#why-curl)). |
-| A kan.bn API token | Workspace member key. The watcher only reads; a read-capable member key is enough. Create it in Kan (workspace settings, API keys) and keep it in a mode-600 env file. |
+| A Kan API token | Workspace member key for hosted [kan.bn](https://kan.bn) or self-hosted [kanbn/kan](https://github.com/kanbn/kan). The watcher only reads; a read-capable member key is enough. Create it in Kan (workspace settings, API keys) and keep it in a mode-600 env file. See the [Kan docs](https://docs.kan.bn). |
 | An orchestrator CLI | Hermes Agent by default. Anything that accepts a file path works: Claude Code, Codex, a shell script. See [ORCHESTRATORS.md](ORCHESTRATORS.md). |
 | Optional execution agents | Claude Code, Codex, or another CLI, plus git repositories the orchestrator will work on. See [EXECUTORS.md](EXECUTORS.md). |
 | Optional systemd | Linux with a systemd user session for the built-in timer. Else use cron or launchd. |
@@ -72,6 +72,22 @@ HOME=/tmp/kaw-sandbox /tmp/kaw-sandbox/.local/bin/kan-agent-watch \
 5. Go live: if you started a dry-run, remove the `DRY_RUN` marker file from the state
    directory (the systemd timer never passes `--dry-run`; a leftover marker keeps it in
    observation mode on purpose). Watch `~/.local/state/kan-agent-watch/events.log`.
+
+## Pointing at a self-hosted Kan
+
+kan-agent-watch uses the Kan REST API (`/api/v1`), the routes exposed by the open-source
+[kanbn/kan](https://github.com/kanbn/kan) app. For a self-hosted instance:
+
+1. Set `[kan].base_url` to your instance origin, without the `/api/v1` suffix
+   (`https://kan.your-domain.example`).
+2. Create an API key in your Kan workspace settings and put it in `kan.env`
+   (`KAN_API_TOKEN=...`).
+3. Keep the default brief template or adapt it; it is deployment-agnostic.
+
+Nothing else changes: same config keys, same watcher, same orchestrator command. The
+hosted [kan.bn](https://kan.bn) service uses the same API, so one config works for both
+deployments; deployment and API setup for the open-source app are in the
+[Kan documentation](https://docs.kan.bn).
 
 ## systemd user timer
 
