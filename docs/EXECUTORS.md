@@ -20,8 +20,8 @@ What the helper guarantees:
 - **Idempotent**: calling it again for the same card and branch prints the same path.
 - **No branch collision**: a branch already checked out in another worktree is refused
   (`git worktree add` error); two agents can never share a branch.
-- **Safe under concurrency**: worktree creation is serialized with `flock` on
-  `<worktree_root>/.card-worktree.lock`.
+- **Safe under concurrency**: worktree creation is serialized (`flock` when available,
+  portable atomic `mkdir` spin lock on macOS and other POSIX systems).
 - **Never switches the shared clone**: the branch is attached to the new worktree, the
   shared clone keeps its own checkout untouched.
 - **Branch resolution order**: existing local branch -> `origin/<branch>` -> new branch

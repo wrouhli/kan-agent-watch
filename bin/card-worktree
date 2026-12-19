@@ -47,8 +47,26 @@ target="$worktree_root/$card/wt-$repo_name"
 mkdir -p "$(dirname "$target")"
 
 lock="$worktree_root/.card-worktree.lock"
-exec 9>"$lock"
-flock 9
+if [ -z "${KAW_NO_FLOCK:-}" ] && command -v flock >/dev/null 2>&1; then
+  exec 9>"$lock"
+  flock 9
+else
+  # Portable fallback (macOS has no flock): atomic mkdir spin lock, stale after 2 min.
+  lock_dir="$lock.d"
+  tries=0
+  while ! mkdir "$lock_dir" 2>/dev/null; do
+    if [ -n "$(find "$lock_dir" -maxdepth 0 -mmin +2 2>/dev/null)" ]; then
+      rmdir "$lock_dir" 2>/dev/null || true
+    fi
+    tries=$((tries + 1))
+    if [ "$tries" -ge 600 ]; then
+      echo "cannot acquire lock $lock_dir" >&2
+      exit 68
+    fi
+    sleep 0.2
+  done
+  trap 'rmdir "$lock_dir" 2>/dev/null || true' EXIT
+fi
 
 if [ -e "$target" ]; then
   cur=$(git -C "$target" rev-parse --abbrev-ref HEAD 2>/dev/null || true)

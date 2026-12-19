@@ -87,6 +87,18 @@ class CardWorktreeTest(unittest.TestCase):
         path = run([HELPER, str(self.clone), "feat/local-branch", "KON-905"], env=env).stdout.strip()
         self.assertEqual(Path(path), alt / "KON-905" / "wt-repo")
 
+    def test_portable_mkdir_lock_fallback(self):
+        # macOS has no flock: KAW_NO_FLOCK=1 forces the mkdir spin-lock path here.
+        env = dict(self.env, KAW_NO_FLOCK="1")
+        procs = [subprocess.Popen([HELPER, str(self.clone), f"feat/nolock-{i}", f"KON-92{i}"],
+                                  env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                 for i in range(3)]
+        outs = [p.communicate() for p in procs]
+        self.assertTrue(all(p.returncode == 0 for p in procs), outs)
+        self.assertTrue(all(out[0].strip() for out in outs), outs)
+        lock_dir = self.home / "workspace" / "tmp" / ".card-worktree.lock.d"
+        self.assertFalse(lock_dir.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -22,7 +22,8 @@ Initial public release.
   - unique session titles passed to the brief template;
   - dry-run mode (`--dry-run` or `DRY_RUN` marker), `--check` self-test, `--version`;
   - event log (`events.log`) with stable event names.
-- `bin/card-worktree`: idempotent, flock-serialized per-card git worktree helper.
+- `bin/card-worktree`: idempotent per-card git worktree helper, serialized with `flock`
+  when available and a portable atomic `mkdir` spin lock otherwise (macOS).
 - `templates/brief.md.tmpl`: default orchestrator contract (session naming, protocol
   steps, mandatory git isolation, lock removal).
 - `config/config.toml.example` and `config/kan.env.example`.
