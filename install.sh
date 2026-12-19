@@ -87,8 +87,8 @@ else
   echo "installed $CONFIG_DIR/brief.md.tmpl (edit to fit your protocol and language)"
 fi
 
-# Hermes skill template: the default orchestrator command preloads -s kan-board-operations.
-SKILL_SRC="$SRC/templates/hermes/kan-board-operations/SKILL.md"
+# Hermes skill: the default orchestrator command preloads -s kan-board-operations.
+SKILL_SRC="$SRC/skills/kan-board-operations/SKILL.md"
 SKILL_DEST="$CONFIG_DIR/skills/kan-board-operations/SKILL.md"
 run mkdir -p "$(dirname "$SKILL_DEST")"
 if [ -f "$SKILL_DEST" ]; then
@@ -140,7 +140,7 @@ Installed kan-agent-watch v0.1.0
   config:   $CONFIG_DIR/config.toml
   env:      $CONFIG_DIR/kan.env
   template: $CONFIG_DIR/brief.md.tmpl
-  skill:    $CONFIG_DIR/skills/kan-board-operations/SKILL.md (Hermes protocol template)
+  skill:    $CONFIG_DIR/skills/kan-board-operations/SKILL.md (Hermes protocol skill)
   workdir:  $HOME/kan-agent-workspace (orchestrator cwd and worktrees; configurable)
 
 kan-agent-watch by Wahid Rouhli: https://www.wahidrouhli.com

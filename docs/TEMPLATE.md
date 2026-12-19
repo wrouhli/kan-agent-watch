@@ -8,7 +8,7 @@ Two documents split the instructions:
 
 - **the brief** (`brief.md.tmpl`, shipped, rendered per launch): what changed on this
   card, the trigger list, the lock path and the mandatory isolation rules;
-- **the skill** (`templates/hermes/kan-board-operations/SKILL.md`, shipped, preloaded
+- **the skill** (`skills/kan-board-operations/SKILL.md`, shipped, preloaded
   with `-s kan-board-operations` in the default Hermes command): the durable protocol
   for operating on the Kan board (REST routes, claim, comments, PR, report, review,
   lock release). See [ORCHESTRATORS.md](ORCHESTRATORS.md#shipped-hermes-skill).

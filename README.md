@@ -54,10 +54,10 @@ kan.bn board list ──poll──▶ kan-agent-watch ──brief + lock──�
   are never auto-titled.
 - **Dry-run mode.** `--dry-run` (or a `DRY_RUN` marker in the state directory) logs what it
   would trigger and never launches anything.
-- **Shipped protocol template.** A generic Hermes skill
-  (`templates/hermes/kan-board-operations/SKILL.md`, installed by `install.sh`) documents
-  the Kan REST routes and the card routine, so the default `-s kan-board-operations`
-  works out of the box.
+- **Shipped protocol skill.** A generic Hermes skill
+  (`skills/kan-board-operations/SKILL.md`, installed by `install.sh`) documents the Kan
+  REST routes and the card routine, so the default `-s kan-board-operations` works out of
+  the box.
 - **Helpers.** `card-worktree` creates or reuses an isolated git worktree per card; the
   brief template tells the orchestrator to work there and never in the shared clone.
 

@@ -62,7 +62,7 @@ suffixes the title with the trigger time.
 
 The default command preloads `-s kan-board-operations`; the repository ships a generic
 version of that skill:
-[`templates/hermes/kan-board-operations/SKILL.md`](../templates/hermes/kan-board-operations/SKILL.md).
+[`skills/kan-board-operations/SKILL.md`](../skills/kan-board-operations/SKILL.md).
 It documents the Kan REST routes the orchestrator uses, the card routine (read,
 claim, comment, worktree delegation, PR, report, move to review), lock removal and the
 guard rails.
@@ -74,7 +74,7 @@ is already there (your own version is kept). Manual install:
 
 ```sh
 mkdir -p ~/.hermes/skills/productivity/kan-board-operations
-cp templates/hermes/kan-board-operations/SKILL.md \
+cp skills/kan-board-operations/SKILL.md \
    ~/.hermes/skills/productivity/kan-board-operations/SKILL.md
 ```
 

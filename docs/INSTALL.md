@@ -25,7 +25,7 @@ What the installer does, in order:
 2. creates `~/.config/kan-agent-watch/config.toml` from the example if it does not exist (mode 600);
 3. creates `~/.config/kan-agent-watch/kan.env` from the example if it does not exist (mode 600);
 4. installs `brief.md.tmpl` to `~/.config/kan-agent-watch/brief.md.tmpl` if it does not exist;
-5. installs the Hermes skill template to `~/.config/kan-agent-watch/skills/kan-board-operations/SKILL.md`
+5. installs the Hermes skill to `~/.config/kan-agent-watch/skills/kan-board-operations/SKILL.md`
    and, when `~/.hermes/skills` exists, also to `~/.hermes/skills/productivity/kan-board-operations/SKILL.md`
    unless a skill of that name is already there;
 6. creates the work directory `~/kan-agent-workspace` (orchestrator cwd and card worktrees);
