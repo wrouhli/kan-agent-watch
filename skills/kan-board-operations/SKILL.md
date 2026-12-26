@@ -1,7 +1,7 @@
 ---
 name: kan-board-operations
 description: "Kan card protocol for kan-agent-watch orchestrators."
-version: 1.0.0
+version: 1.1.0
 author: Wahid Rouhli
 license: MIT
 platforms: [linux, macos]
@@ -100,6 +100,9 @@ Facts worth remembering:
      execution agents (Claude Code, Codex, another CLI) with the worktree as their
      working directory, one agent per worktree. Put their briefs and reports under the
      card's temporary directory (`~/kan-agent-workspace/tmp/<card_ref>/`).
+   - Follow the "Agent sessions" section of the brief: launch the coder and the reviewer
+     through `card-agent` with a stable role, so each one resumes its own session on later
+     rounds. On a follow-up brief, send them only what is new.
    - Verification, research or comments only: do the work directly, no worktree needed.
    - Follow the isolation section of the brief; it is mandatory when several cards run
      at once.

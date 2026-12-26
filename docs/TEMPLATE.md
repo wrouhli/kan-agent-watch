@@ -43,6 +43,8 @@ template can be copied by the orchestrator as-is.
 | `{{workspace}}` | orchestrator working directory (`[watch].workspace`) |
 | `{{state_dir}}` | watcher state directory |
 | `{{lock_path}}` | absolute path of this card's lock file |
+| `{{session_rules}}` | how to launch execution agents so they resume their session (see [SESSIONS.md](SESSIONS.md)) |
+| `{{full_brief}}` | path of the full brief, in the follow-up template only |
 | `{{worktree_helper}}` | absolute path of `card-worktree` |
 | `{{worktree_root}}` | root directory for card worktrees |
 | `{{orchestrator_name}}` | `unit_prefix` without trailing dash (e.g. `kan-hermes`) |

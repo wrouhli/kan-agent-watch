@@ -10,6 +10,7 @@ holds the detailed guides:
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Tick lifecycle, trigger rules, cursors, locks, concurrency, event log, failure modes. |
 | [ORCHESTRATORS.md](ORCHESTRATORS.md) | Connecting Hermes, Claude Code, Codex or any CLI as the orchestrator; brief contract; adapting the template. |
 | [EXECUTORS.md](EXECUTORS.md) | Running execution agents (Claude Code, Codex, others) safely in per-card git worktrees. |
+| [SESSIONS.md](SESSIONS.md) | One session per card and role: resume, compaction, fresh starts, limits. |
 | [TEMPLATE.md](TEMPLATE.md) | Brief template syntax, every placeholder, writing your own protocol. |
 | [OPERATIONS.md](OPERATIONS.md) | Day-to-day running: monitoring, state files, lock recovery, dry-run, backups, upgrades. |
 | [TROUBLESHOOTING.md](TROUBLESHOOTING.md) | Symptom-based fixes: nothing triggers, waits, API errors, runner issues, session titles. |

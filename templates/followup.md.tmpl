@@ -1,0 +1,26 @@
+# Follow-up on {{card_ref}}
+
+Same card, same session: continue from what you already know. Do not start over.
+
+- Card: {{card_ref}} · publicId `{{card_public_id}}` · {{card_title}}
+- Triggered at {{triggered_at}}, {{trigger_count}} new activities.
+
+## New since your last run
+
+{{triggers}}
+
+## Instructions
+
+Long comments are cut above: read the card activities posted after your last run, not the whole history.
+The branch or the pull request may have moved since: check their current state before acting.
+Move the card to "In progress", post a short comment, handle what is new, then close the loop as you did before.
+The rules of your first brief still apply (git worktree, one card only).
+If you have no memory of this card, read the full brief first: `{{full_brief}}`.
+
+## Agent sessions
+
+{{session_rules}}
+
+## Lock
+
+At the end, success or blocker, remove the lock: `rm -f {{lock_path}}`.

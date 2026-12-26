@@ -60,6 +60,19 @@ Rules for the orchestrator's agent briefs:
 - clean up after merge or abandonment:
   `git -C ~/projects/myrepo worktree remove "$WT"`.
 
+## Resuming the same agent on the next round
+
+Prefix the command with `card-agent` and the agent keeps its session from one round to the
+next, in the same worktree:
+
+```sh
+cd "$WT" && card-agent --card KON-123 --role coder -- claude --model sonnet "Read BRIEF.md and implement it."
+cd "$WT" && card-agent --card KON-123 --role coder -- claude --model sonnet "Fix the points in REVIEW.md."
+```
+
+Use one role per job (`coder`, `reviewer`) so the review stays independent. Details in
+[SESSIONS.md](SESSIONS.md).
+
 ## Model routing per task class
 
 A tiny wrapper that maps a task class to a model keeps costs predictable and logs every

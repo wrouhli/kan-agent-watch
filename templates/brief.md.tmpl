@@ -37,6 +37,10 @@ The command prints the worktree path (under `{{worktree_root}}/{{card_ref}}/wt-<
 Launch execution agents (Claude Code, Codex, another CLI) with their working directory set to that worktree and do commits, push and PR from there. See `docs/EXECUTORS.md` in the kan-agent-watch repository for launch snippets.
 Card without repository changes (verification, comment, Kan only): ignore this section.
 
+## Agent sessions
+
+{{session_rules}}
+
 ## Lock
 
 At the end of your routine, success or blocker, remove the lock: `rm -f {{lock_path}}`.

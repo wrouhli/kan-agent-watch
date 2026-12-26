@@ -47,7 +47,7 @@ from pathlib import Path
 from typing import Any, Iterator
 from zoneinfo import ZoneInfo
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 DEFAULT_CONFIG = "~/.config/kan-agent-watch/config.toml"
 DEFAULT_TZ = ""  # empty = local system timezone
 
@@ -100,6 +100,13 @@ class Config:
     # [execution]
     worktree_helper: str
     worktree_root: str
+
+    # [sessions]
+    sessions_reuse: bool
+    sessions_helper: str
+    sessions_max_context: int
+    sessions_fresh_keywords: tuple[str, ...]
+    followup_template: Path
 
     @property
     def tzinfo(self):
@@ -161,6 +168,7 @@ def load_config(path: str | Path) -> Config:
     watch = raw.get("watch") or {}
     orch = raw.get("orchestrator") or {}
     execution = raw.get("execution") or {}
+    sessions = raw.get("sessions") or {}
 
     workspace_slug = str(kan.get("workspace_slug") or "").strip()
     if not workspace_slug:
@@ -215,6 +223,14 @@ def load_config(path: str | Path) -> Config:
         brief_template=template,
         worktree_helper=str(execution.get("worktree_helper") or f"{home}/.local/bin/card-worktree").replace("{home}", str(home)),
         worktree_root=str(expand_path(execution.get("worktree_root") or "~/kan-agent-workspace/tmp", home)),
+        sessions_reuse=sessions.get("reuse") is True,
+        sessions_helper=str(expand_path(sessions.get("helper") or "~/.local/bin/card-agent", home)),
+        sessions_max_context=_int(sessions, "max_context_tokens", 120_000),
+        sessions_fresh_keywords=tuple(
+            k.strip().lower() for k in _tuple_of_str(sessions.get("fresh_keywords"), ("fresh session",)) if k.strip()
+        ),
+        followup_template=expand_path(
+            sessions.get("followup_template") or "~/.config/kan-agent-watch/followup.md.tmpl", home),
     )
 
 
@@ -654,6 +670,44 @@ def render_template(text: str, values: dict[str, str]) -> str:
     return re.sub(r"\{\{\s*(\w+)\s*\}\}", repl, text)
 
 
+def card_agent_args(cfg: Config, ref: str, role: str) -> list[str]:
+    """`card-agent` prefix that makes a command resume this card's session for a role."""
+    return [cfg.sessions_helper, "--state-dir", str(cfg.state_dir), "--card", ref, "--role", role,
+            "--max-context", str(cfg.sessions_max_context)]
+
+
+def session_rules(cfg: Config, ref: str) -> str:
+    if not cfg.sessions_reuse:
+        return "Each execution agent launch starts a new session."
+    launcher = shlex.join(card_agent_args(cfg, ref, "ROLE"))
+    return (
+        "Launch every execution agent through this prefix, so it resumes its own session on this card:\n\n"
+        f"    {launcher} -- <agent> [flags] \"<task>\"\n\n"
+        "Replace ROLE: `coder` for the agent that writes the code (first version, fixes and additions), "
+        "`reviewer` for the one that reviews it. Keep the same role, agent and model from one round to the "
+        "next, and send only what is new: the agent already knows the card and the code.\n"
+        "Exit code 75 means that session is still open: send it the follow-up in its terminal.\n"
+        "Add `--new` before `--` only when a fresh start is requested or the session is on a wrong track."
+    )
+
+
+def has_orchestrator_session(cfg: Config, ref: str) -> bool:
+    path = cfg.state_dir / "sessions" / f"{safe_ref(ref)}.json"
+    try:
+        return any(key.startswith("orchestrator|") for key in json.loads(path.read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        return False
+
+
+def wants_fresh_session(cfg: Config, triggers: list[dict]) -> bool:
+    text = " ".join(strip_html(act.get("comment")) for act in triggers).lower()
+    return any(keyword in text for keyword in cfg.sessions_fresh_keywords)
+
+
+def safe_ref(ref: str) -> str:
+    return re.sub(r"[^A-Za-z0-9._-]+", "-", ref).strip("-.") or "card"
+
+
 def brief_values(cfg: Config, card: dict, board: dict, triggers: list[dict], lock_path: Path,
                  title: str) -> dict[str, str]:
     ref = card_ref(card, cfg)
@@ -679,6 +733,8 @@ def brief_values(cfg: Config, card: dict, board: dict, triggers: list[dict], loc
         "session_title_shell": shlex.quote(title),
         "worktree_helper": cfg.worktree_helper,
         "worktree_root": cfg.worktree_root,
+        "session_rules": session_rules(cfg, ref),
+        "full_brief": "",
     }
 
 
@@ -686,12 +742,15 @@ def StateDir(cfg: Config) -> Path:  # kept as a function so templates stay simpl
     return cfg.state_dir
 
 
-def build_brief(cfg: Config, card: dict, board: dict, triggers: list[dict], lock_path: Path) -> str:
-    template = cfg.brief_template
+def build_brief(cfg: Config, card: dict, board: dict, triggers: list[dict], lock_path: Path,
+                full_brief: Path | None = None) -> str:
+    """Render the full brief, or the short follow-up one when `full_brief` points to the full one."""
+    template = cfg.followup_template if full_brief else cfg.brief_template
     if not template.is_file():
         raise RuntimeError(f"brief template introuvable: {template}")
     title = session_title_for(card, cfg)
     values = brief_values(cfg, card, board, triggers, lock_path, title)
+    values["full_brief"] = str(full_brief or "")
     return render_template(template.read_text(encoding="utf-8"), values).rstrip() + "\n"
 
 
@@ -701,6 +760,9 @@ def spawn_orchestrator(cfg: Config, brief_path: Path, card: dict, card_id: str,
                        lock: dict) -> tuple[bool, str, dict]:
     """Launch one orchestrator session; returns (ok, detail, liveness_fields)."""
     cmd = [arg.format(brief=str(brief_path), home=str(cfg.home)) for arg in cfg.orchestrator_command]
+    if cfg.sessions_reuse:
+        fresh = ["--new"] if lock.get("fresh_session") else []
+        cmd = [*card_agent_args(cfg, card_ref(card, cfg), "orchestrator"), *fresh, "--", *cmd]
     runner = resolve_runner(cfg)
     env_path = cfg.orchestrator_path.replace("{home}", str(cfg.home))
     if runner == "systemd":
@@ -846,12 +908,20 @@ def _run_tick(dry_run: bool, cfg: Config) -> int:
                                "(another session is already running on this board)")
             continue
 
+        ref = card_ref(card, cfg)
+        fresh = cfg.sessions_reuse and wants_fresh_session(cfg, cand["triggers"])
+        followup = (cfg.sessions_reuse and not fresh and has_orchestrator_session(cfg, ref)
+                    and cfg.followup_template.is_file())
+        cfg.brief_dir.mkdir(parents=True, exist_ok=True)
+        brief_path = cfg.brief_dir / f"{safe_ref(ref)}-{int(time.time())}.md"
         brief = build_brief(cfg, card, board, cand["triggers"], cand["lock_path"])
+        if followup:
+            # the resumed session gets the short brief; the full one stays at hand if it lost context
+            full_path = brief_path.with_suffix(".full.md")
+            full_path.write_text(brief, encoding="utf-8")
+            brief = build_brief(cfg, card, board, cand["triggers"], cand["lock_path"], full_path)
         if cand["stale_note"]:
             brief += f"\n## Watcher note\n\n{cand['stale_note']}\n"
-        cfg.brief_dir.mkdir(parents=True, exist_ok=True)
-        safe_ref = re.sub(r"[^A-Za-z0-9._-]+", "-", card_ref(card, cfg)).strip("-") or cid
-        brief_path = cfg.brief_dir / f"{safe_ref}-{int(time.time())}.md"
         brief_path.write_text(brief, encoding="utf-8")
 
         unit = f"{cfg.unit_prefix}{card.get('cardNumber') or cid}-{int(time.time())}"
@@ -859,6 +929,8 @@ def _run_tick(dry_run: bool, cfg: Config) -> int:
                 "board_name": board["name"], "triggered_at": now_local(cfg),
                 "new_triggers": len(cand["triggers"]), "brief": str(brief_path),
                 "runner": resolve_runner(cfg), "unit": unit}
+        if fresh:
+            lock["fresh_session"] = True
         cfg.lock_dir.mkdir(parents=True, exist_ok=True)
         cand["lock_path"].write_text(json.dumps(lock, indent=1), encoding="utf-8")
         ok, detail, live_fields = spawn_orchestrator(cfg, brief_path, card, cid, lock)
@@ -885,7 +957,8 @@ def _run_tick(dry_run: bool, cfg: Config) -> int:
         state["waiting"].pop(f"board:{cid}", None)
         save_state(state_path, state)
         log_event(cfg, f"event=trigger card={card_ref(card, cfg)} cid={cid} board={board['name']} "
-                       f"new_triggers={len(cand['triggers'])} session={detail} brief={brief_path.name}")
+                       f"new_triggers={len(cand['triggers'])} session={detail} brief={brief_path.name}"
+                       + (" mode=" + ("fresh" if fresh else "followup" if followup else "first") if cfg.sessions_reuse else ""))
         slots -= 1
         board_counts[board_id] = board_counts.get(board_id, 0) + 1
 
@@ -909,6 +982,7 @@ def check(cfg: Config) -> int:
     print(f"brief template: {cfg.brief_template}")
     print(f"worktree helper: {cfg.worktree_helper}")
     print(f"parallelism: {cfg.max_parallel} total, {cfg.max_board_parallel} per board")
+    print(f"session reuse: {f'on, compact above {cfg.sessions_max_context} tokens' if cfg.sessions_reuse else 'off'}")
     try:
         base, token = load_credentials(cfg)
         print(f"kan base url: {base}")
@@ -917,6 +991,10 @@ def check(cfg: Config) -> int:
         errors.append(str(exc))
     if not cfg.brief_template.is_file():
         errors.append(f"brief template missing: {cfg.brief_template}")
+    if cfg.sessions_reuse and not os.access(cfg.sessions_helper, os.X_OK):
+        errors.append(f"[sessions].reuse is on but card-agent is missing: {cfg.sessions_helper}")
+    if cfg.sessions_reuse and not cfg.followup_template.is_file():
+        print(f"warning: no follow-up template at {cfg.followup_template}, the full brief is used every time")
     if not cfg.workspace.is_dir():
         errors.append(f"orchestrator workspace missing: {cfg.workspace}")
     if resolve_runner(cfg) == "systemd" and not shutil.which("systemd-run"):

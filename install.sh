@@ -19,7 +19,7 @@ DRY=0
 usage() {
   cat <<'EOF'
 usage: install.sh [options]
-  --prefix DIR       where to install kan-agent-watch and card-worktree (default: ~/.local/bin)
+  --prefix DIR       where to install kan-agent-watch and its helpers (default: ~/.local/bin)
   --config-dir DIR   config directory (default: ~/.config/kan-agent-watch)
   --state-dir DIR    state/lock/brief directory (default: ~/.local/state/kan-agent-watch)
   --interval SEC     timer interval in seconds (default: 60)
@@ -65,6 +65,7 @@ fi
 run mkdir -p "$PREFIX" "$CONFIG_DIR" "$STATE_DIR" "$HOME/kan-agent-workspace"
 run install -m 755 "$SRC/bin/kan-agent-watch" "$PREFIX/kan-agent-watch"
 run install -m 755 "$SRC/bin/card-worktree" "$PREFIX/card-worktree"
+run install -m 755 "$SRC/bin/card-agent" "$PREFIX/card-agent"
 
 if [ -f "$CONFIG_DIR/config.toml" ]; then
   echo "keeping existing $CONFIG_DIR/config.toml"
@@ -85,6 +86,13 @@ if [ -f "$CONFIG_DIR/brief.md.tmpl" ]; then
 else
   run install -m 644 "$SRC/templates/brief.md.tmpl" "$CONFIG_DIR/brief.md.tmpl"
   echo "installed $CONFIG_DIR/brief.md.tmpl (edit to fit your protocol and language)"
+fi
+
+if [ -f "$CONFIG_DIR/followup.md.tmpl" ]; then
+  echo "keeping existing $CONFIG_DIR/followup.md.tmpl"
+else
+  run install -m 644 "$SRC/templates/followup.md.tmpl" "$CONFIG_DIR/followup.md.tmpl"
+  echo "installed $CONFIG_DIR/followup.md.tmpl (short brief for resumed sessions)"
 fi
 
 # Hermes skill: the default orchestrator command preloads -s kan-board-operations.
@@ -134,9 +142,9 @@ fi
 
 cat <<EOF
 
-Installed kan-agent-watch v0.1.0
+Installed kan-agent-watch v0.2.0
   watcher:  $PREFIX/kan-agent-watch
-  helper:   $PREFIX/card-worktree
+  helpers:  $PREFIX/card-worktree, $PREFIX/card-agent
   config:   $CONFIG_DIR/config.toml
   env:      $CONFIG_DIR/kan.env
   template: $CONFIG_DIR/brief.md.tmpl
