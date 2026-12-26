@@ -82,7 +82,7 @@ See [SESSIONS.md](SESSIONS.md) for how it works.
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `reuse` | bool | `false` | Resume the card's sessions on every round. Off when the section is missing, so an existing config keeps its behaviour; the example config turns it on. |
-| `max_context_tokens` | int | `200000` | Size above which a session is compacted. Claude Code accepts 100000 at least. `0` leaves it to each agent. |
+| `max_context_tokens` | int | `0` | `0`: each agent compacts by its own rules. Above `0`: compact sessions over this size. Claude Code accepts 100000 at least. |
 | `fresh_keywords` | list of strings | `["fresh session"]` | A trigger comment containing one of these starts a new orchestrator session. |
 | `helper` | path | `~/.local/bin/card-agent` | The launcher that remembers and resumes sessions. |
 | `followup_template` | path | `~/.config/kan-agent-watch/followup.md.tmpl` | Short brief for resumed sessions. When missing, the full brief is used. |

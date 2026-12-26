@@ -54,8 +54,8 @@ kan.bn board list ──poll──▶ kan-agent-watch ──brief + lock──�
   are never auto-titled.
 - **One session per card, across rounds.** Comment, move the card back to the ready list, and
   the same orchestrator session continues with a short follow-up brief. The coder and the
-  reviewer each keep their own session too. Oversized sessions are compacted, not thrown
-  away. See [Sessions](docs/SESSIONS.md).
+  reviewer each keep their own session too. Each agent handles its own
+  compaction. See [Sessions](docs/SESSIONS.md).
 - **Dry-run mode.** `--dry-run` (or a `DRY_RUN` marker in the state directory) logs what it
   would trigger and never launches anything.
 - **Shipped protocol skill.** A generic Hermes skill

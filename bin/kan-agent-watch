@@ -225,7 +225,7 @@ def load_config(path: str | Path) -> Config:
         worktree_root=str(expand_path(execution.get("worktree_root") or "~/kan-agent-workspace/tmp", home)),
         sessions_reuse=sessions.get("reuse") is True,
         sessions_helper=str(expand_path(sessions.get("helper") or "~/.local/bin/card-agent", home)),
-        sessions_max_context=_int(sessions, "max_context_tokens", 200_000),
+        sessions_max_context=_int(sessions, "max_context_tokens", 0),
         sessions_fresh_keywords=tuple(
             k.strip().lower() for k in _tuple_of_str(sessions.get("fresh_keywords"), ("fresh session",)) if k.strip()
         ),
@@ -672,8 +672,8 @@ def render_template(text: str, values: dict[str, str]) -> str:
 
 def card_agent_args(cfg: Config, ref: str, role: str) -> list[str]:
     """`card-agent` prefix that makes a command resume this card's session for a role."""
-    return [cfg.sessions_helper, "--state-dir", str(cfg.state_dir), "--card", ref, "--role", role,
-            "--max-context", str(cfg.sessions_max_context)]
+    limit = ["--max-context", str(cfg.sessions_max_context)] if cfg.sessions_max_context > 0 else []
+    return [cfg.sessions_helper, "--state-dir", str(cfg.state_dir), "--card", ref, "--role", role, *limit]
 
 
 def session_rules(cfg: Config, ref: str) -> str:
@@ -982,7 +982,8 @@ def check(cfg: Config) -> int:
     print(f"brief template: {cfg.brief_template}")
     print(f"worktree helper: {cfg.worktree_helper}")
     print(f"parallelism: {cfg.max_parallel} total, {cfg.max_board_parallel} per board")
-    print(f"session reuse: {f'on, compact above {cfg.sessions_max_context} tokens' if cfg.sessions_reuse else 'off'}")
+    limit = f"above {cfg.sessions_max_context} tokens" if cfg.sessions_max_context > 0 else "left to each agent"
+    print(f"session reuse: {f'on, compaction {limit}' if cfg.sessions_reuse else 'off'}")
     try:
         base, token = load_credentials(cfg)
         print(f"kan base url: {base}")

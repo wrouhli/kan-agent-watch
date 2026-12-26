@@ -17,7 +17,6 @@ New installs have it on. For an existing install, run `./install.sh` again, then
 ```toml
 [sessions]
 reuse = true
-max_context_tokens = 200000
 fresh_keywords = ["fresh session"]
 ```
 
@@ -30,11 +29,14 @@ resumes its session: its brief would not say how to resume the coder and the rev
 The watcher launches the orchestrator through `card-agent`, which records sessions in
 `<state_dir>/sessions/<card>.json` and adds the right flags:
 
-| Agent | First launch | Next launches | Compaction |
+| Agent | First launch | Next launches | With `max_context_tokens` set |
 | --- | --- | --- | --- |
 | Claude Code | `--session-id <uuid>` | `--resume <id>` | `--autocompact <tokens>` |
 | Codex | a marker in the prompt, used to find the session | `resume <id>` | `-c model_auto_compact_token_limit=<tokens>` |
 | Hermes | found by its first prompt in `state.db` | `--resume <id>` | `/compress` before the run |
+
+By default no compaction flag is passed: each agent compacts long sessions by its own rules and
+settings. Set `max_context_tokens` only to compact earlier.
 
 Any other command runs unchanged. When a session is resumed, the watcher sends
 `followup.md.tmpl` (only the new activities) and keeps the full brief next to it as
@@ -55,7 +57,7 @@ nothing: send the follow-up to that terminal.
 
 Usually, but not always. Resuming avoids exploring the code again. In exchange, every call
 carries the earlier history. Cached reads are cheap, not free, so a very long session can cost
-more than a new one: that is what `max_context_tokens` limits. Two habits help more than any
+more than a new one: set `max_context_tokens` if that happens to you. Two habits help more than any
 setting: put all your feedback in one comment, and create a new card for unrelated work.
 
 ## Using card-agent alone

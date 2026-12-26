@@ -7,7 +7,7 @@
 
 The first launch for a (card, role, agent, model) starts a session and remembers it. Later
 launches resume it, so the agent keeps its decisions and does not explore the code again.
-Sessions above --max-context tokens are compacted by the agent itself, not thrown away.
+Each agent compacts long sessions by its own rules; --max-context sets an earlier limit.
 
 A new session starts when there is none, when it can no longer be found, when the model or
 the working directory changes, or with --new. For claude and codex the task must be the last
@@ -30,7 +30,7 @@ import uuid
 from pathlib import Path
 
 DEFAULT_STATE_DIR = "~/.local/state/kan-agent-watch"
-DEFAULT_MAX_CONTEXT = 200_000
+DEFAULT_MAX_CONTEXT = 0         # each agent compacts by its own rules
 CLAUDE_MIN_COMPACT = 100_000    # claude --autocompact refuses less
 HERMES_BASE_TOKENS = 30_000     # system prompt, tools and skills, not stored as messages
 COMPACT_TIMEOUT = 600
@@ -254,7 +254,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--card", required=True, help="card reference, e.g. KON-123")
     parser.add_argument("--role", required=True, help="one session per role: coder, reviewer, orchestrator...")
     parser.add_argument("--max-context", type=int, default=DEFAULT_MAX_CONTEXT, metavar="TOKENS",
-                        help="compact above this size, 0 to leave it to the agent (default: %(default)s)")
+                        help="compact above this size (default: 0, each agent decides)")
     parser.add_argument("--state-dir", default=os.environ.get("KAW_STATE_DIR", DEFAULT_STATE_DIR))
     parser.add_argument("--new", action="store_true", help="start a fresh session for this role")
     parser.add_argument("--dry-run", action="store_true", help="print the command, change nothing")

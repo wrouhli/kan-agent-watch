@@ -346,6 +346,8 @@ class SessionReuseTest(WatcherTestBase):
         self.assertIn("orchestrator", cmd)
         self.assertIn("## Git isolation", brief)
         self.assertIn("--card KON-7 --role ROLE", brief)
+        self.assertNotIn("--max-context", cmd)
+        self.assertIn("--max-context", self.m.card_agent_args(self.cfg(sessions_max_context=150_000), "K", "coder"))
         registry = cfg.state_dir / "sessions" / "KON-7.json"
         registry.parent.mkdir()
         registry.write_text('{"orchestrator|hermes|": {}}')
