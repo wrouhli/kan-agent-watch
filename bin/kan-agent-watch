@@ -225,7 +225,7 @@ def load_config(path: str | Path) -> Config:
         worktree_root=str(expand_path(execution.get("worktree_root") or "~/kan-agent-workspace/tmp", home)),
         sessions_reuse=sessions.get("reuse") is True,
         sessions_helper=str(expand_path(sessions.get("helper") or "~/.local/bin/card-agent", home)),
-        sessions_max_context=_int(sessions, "max_context_tokens", 120_000),
+        sessions_max_context=_int(sessions, "max_context_tokens", 200_000),
         sessions_fresh_keywords=tuple(
             k.strip().lower() for k in _tuple_of_str(sessions.get("fresh_keywords"), ("fresh session",)) if k.strip()
         ),

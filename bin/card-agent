@@ -30,7 +30,7 @@ import uuid
 from pathlib import Path
 
 DEFAULT_STATE_DIR = "~/.local/state/kan-agent-watch"
-DEFAULT_MAX_CONTEXT = 120_000
+DEFAULT_MAX_CONTEXT = 200_000
 CLAUDE_MIN_COMPACT = 100_000    # claude --autocompact refuses less
 HERMES_BASE_TOKENS = 30_000     # system prompt, tools and skills, not stored as messages
 COMPACT_TIMEOUT = 600

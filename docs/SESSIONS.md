@@ -17,7 +17,7 @@ New installs have it on. For an existing install, run `./install.sh` again, then
 ```toml
 [sessions]
 reuse = true
-max_context_tokens = 120000
+max_context_tokens = 200000
 fresh_keywords = ["fresh session"]
 ```
 

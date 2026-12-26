@@ -45,7 +45,7 @@ class CardAgentTest(unittest.TestCase):
         self.pid_runs = idle.start()
         self.addCleanup(idle.stop)
 
-    def launch(self, *cmd, role="coder", limit=120_000, new=False, dry=False):
+    def launch(self, *cmd, role="coder", limit=200_000, new=False, dry=False):
         with contextlib.redirect_stderr(io.StringIO()):
             return self.m.prepare("KON-1", role, list(cmd), self.store, limit, new, dry)
 
@@ -57,7 +57,7 @@ class CardAgentTest(unittest.TestCase):
     def test_claude_resumes_then_restarts_on_request_or_model_change(self):
         first = self.launch("claude", "--model", "sonnet", "do it")
         self.assertEqual(first[1], "--session-id")
-        self.assertEqual(first[3:5], ["--autocompact", "120000"])
+        self.assertEqual(first[3:5], ["--autocompact", "200000"])
         self.claude_transcript(first[2])
         second = self.launch("claude", "--model", "sonnet", "fix it")
         self.assertEqual(second[1:3], ["--resume", first[2]])
@@ -93,7 +93,7 @@ class CardAgentTest(unittest.TestCase):
             (day / f"{name}.jsonl").write_text(json.dumps({"payload": meta}) + "\n" + json.dumps({"t": marker}) + "\n")
         self.assertEqual(
             self.launch("codex", "-s", "workspace-write", "fix it"),
-            ["codex", "-c", "model_auto_compact_token_limit=120000", "-s", "workspace-write", "resume", "main", "fix it"])
+            ["codex", "-c", "model_auto_compact_token_limit=200000", "-s", "workspace-write", "resume", "main", "fix it"])
 
     def test_codex_exec_keeps_flags_before_resume(self):
         cmd = self.m.codex_command(["codex", "exec", "--skip-git-repo-check", "t"], {"id": "i"}, True, 0)

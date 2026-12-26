@@ -43,7 +43,7 @@ worktree_root = "~/kan-agent-workspace/tmp"
 
 [sessions]
 reuse = true                       # one session per card and role, resumed on every round
-max_context_tokens = 120000        # compact a session above this size (Claude Code minimum: 100000)
+max_context_tokens = 200000        # compact a session above this size (Claude Code minimum: 100000)
 fresh_keywords = ["fresh session", "nouvelle session"]   # in a trigger comment: start over
 # helper = "~/.local/bin/card-agent"
 # followup_template = "~/.config/kan-agent-watch/followup.md.tmpl"
