@@ -1,0 +1,280 @@
+#!/usr/bin/env python3
+"""card-agent: launch an agent CLI for a card, resuming that card's own session.
+
+    card-agent --card KON-123 --role coder    -- claude --model sonnet "Fix the review notes"
+    card-agent --card KON-123 --role reviewer -- codex "Review the branch"
+    card-agent --card KON-123 --role orchestrator -- hermes chat --query-file brief.md --oneshot
+
+The first launch for a (card, role, agent, model) starts a session and remembers it. Later
+launches resume it, so the agent keeps its decisions and does not explore the code again.
+Each agent compacts long sessions by its own rules; --max-context sets an earlier limit.
+
+A new session starts when there is none, when it can no longer be found, when the model or
+the working directory changes, or with --new. For claude and codex the task must be the last
+argument. Any other command runs unchanged.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import fcntl
+import json
+import os
+import re
+import sqlite3
+import subprocess
+import sys
+import time
+import uuid
+from pathlib import Path
+
+DEFAULT_STATE_DIR = "~/.local/state/kan-agent-watch"
+DEFAULT_MAX_CONTEXT = 0         # each agent compacts by its own rules
+CLAUDE_MIN_COMPACT = 100_000    # claude --autocompact refuses less
+HERMES_BASE_TOKENS = 30_000     # system prompt, tools and skills, not stored as messages
+COMPACT_TIMEOUT = 600
+PROMPT_HEAD = 400
+EXIT_BUSY = 75
+MODEL_FLAGS = {"claude": ("--model",), "codex": ("-m", "--model", "-p", "--profile"),
+               "hermes": ("-m", "--model")}
+
+
+def say(text: str) -> None:
+    print(f"card-agent: {text}", file=sys.stderr, flush=True)
+
+
+def safe_name(value: str) -> str:
+    return re.sub(r"[^A-Za-z0-9._-]+", "-", value).strip("-.") or "card"
+
+
+def model_of(agent: str, args: list[str]) -> str:
+    """Model-selecting flags as one string: another model cannot reuse the prompt cache."""
+    found = []
+    for i, arg in enumerate(args):
+        if arg == "--":
+            break
+        for flag in MODEL_FLAGS.get(agent, ()):
+            if arg == flag and i + 1 < len(args):
+                found.append(args[i + 1])
+            elif flag.startswith("--") and arg.startswith(flag + "="):
+                found.append(arg.split("=", 1)[1])
+    return "+".join(found)
+
+
+def pid_runs(pid, agent: str) -> bool:
+    """True when pid is still that agent (guards against a recycled pid)."""
+    if not pid:
+        return False
+    proc = subprocess.run(["ps", "-o", "args=", "-p", str(pid)], capture_output=True, text=True)
+    return proc.returncode == 0 and agent in proc.stdout
+
+
+@contextlib.contextmanager
+def locked(store: Path, write: bool):
+    """The card's session registry, read and written under an exclusive lock."""
+    store.parent.mkdir(parents=True, exist_ok=True)
+    with store.with_suffix(".lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            data = json.loads(store.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            data = {}
+        yield data
+        if write:
+            tmp = store.with_suffix(".tmp")
+            tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
+            os.replace(tmp, store)
+
+
+# ------------------------------------------------------------------ claude
+
+def claude_exists(session_id: str) -> bool:
+    root = Path(os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude").expanduser() / "projects"
+    return any(root.glob(f"*/{session_id}.jsonl"))
+
+
+def claude_command(cmd: list[str], entry: dict, resume: bool, limit: int) -> list[str]:
+    if not resume:
+        entry["id"] = str(uuid.uuid4())
+    extra = ["--resume" if resume else "--session-id", entry["id"]]
+    if limit > 0:
+        extra += ["--autocompact", str(max(limit, CLAUDE_MIN_COMPACT))]
+    return [cmd[0], *extra, *cmd[1:]]
+
+
+# ------------------------------------------------------------------- codex
+
+def codex_find(entry: dict) -> str | None:
+    """Codex picks its own id: find the main session holding the marker of our first prompt."""
+    marker = entry.get("marker")
+    if not marker:
+        return None
+    root = Path(os.environ.get("CODEX_HOME") or "~/.codex").expanduser() / "sessions"
+    since = float(entry.get("started_at") or 0) - 5
+    for path in sorted(root.glob("**/*.jsonl")):
+        try:
+            if path.stat().st_mtime < since:
+                continue
+            with path.open(encoding="utf-8", errors="replace") as fh:
+                meta = json.loads(fh.readline()).get("payload") or {}
+                # sub-agents (approval guardian...) quote the prompt: they have a parent
+                if meta.get("parent_thread_id") or not meta.get("id"):
+                    continue
+                if any(marker in line for line in fh):
+                    return str(meta["id"])
+        except (OSError, ValueError, AttributeError):
+            continue
+    return None
+
+
+def codex_command(cmd: list[str], entry: dict, resume: bool, limit: int) -> list[str]:
+    head = [cmd[0]]
+    if limit > 0:
+        head += ["-c", f"model_auto_compact_token_limit={limit}"]
+    flags, task = cmd[1:-1], cmd[-1]
+    if resume:
+        tail = ["--"] if flags and flags[-1] == "--" else []
+        flags = flags[:-1] if tail else flags
+        return [*head, *flags, "resume", *tail, entry["id"], task]
+    entry["marker"] = f"[card-agent:{uuid.uuid4().hex[:12]}]"
+    return [*head, *flags, f"{task}\n\n{entry['marker']}"]
+
+
+# ------------------------------------------------------------------ hermes
+
+def hermes_db() -> sqlite3.Connection:
+    db = Path(os.environ.get("HERMES_HOME") or "~/.hermes").expanduser() / "state.db"
+    return sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5)
+
+
+def hermes_prompt(args: list[str]) -> str:
+    """Start of the prompt given with -q/--query or --query-file."""
+    for flag, value in zip(args, args[1:]):
+        if flag in ("-q", "--query"):
+            return value.strip()[:PROMPT_HEAD]
+        if flag == "--query-file" and value != "-":
+            try:
+                return Path(value).read_text(encoding="utf-8").strip()[:PROMPT_HEAD]
+            except OSError:
+                return ""
+    return ""
+
+
+def hermes_find(entry: dict) -> str | None:
+    """Hermes picks its own id: find the session that received our first prompt."""
+    if not entry.get("prompt"):
+        return None
+    try:
+        with contextlib.closing(hermes_db()) as con:
+            row = con.execute("select session_id from messages where role = 'user' and timestamp >= ? "
+                              "and instr(content, ?) > 0 order by timestamp limit 1",
+                              (float(entry.get("started_at") or 0) - 5, entry["prompt"])).fetchone()
+            return str(row[0]) if row else None
+    except sqlite3.Error as exc:
+        say(f"cannot read the Hermes session store ({exc})")
+        return None
+
+
+def hermes_context(session_id: str) -> int:
+    """Rough token size of a Hermes session's live context, 0 when unknown."""
+    try:
+        with contextlib.closing(hermes_db()) as con:
+            chars = con.execute(
+                "select sum(length(coalesce(content,'')) + length(coalesce(tool_calls,''))) "
+                "from messages where session_id = ? and coalesce(active, 1) = 1", (session_id,)).fetchone()[0]
+            return HERMES_BASE_TOKENS + int(chars) // 4 if chars else 0
+    except sqlite3.Error:
+        return 0
+
+
+def hermes_command(cmd: list[str], entry: dict, resume: bool, limit: int) -> list[str]:
+    if not resume:
+        entry["prompt"] = hermes_prompt(cmd[1:])
+        return cmd
+    size = hermes_context(entry["id"])
+    if 0 < limit < size:
+        say(f"Hermes session is about {size} tokens, compacting it first")
+        try:
+            subprocess.run([cmd[0], "chat", "-q", "/compress", "--oneshot", "--resume", entry["id"]],
+                           stdin=subprocess.DEVNULL, timeout=COMPACT_TIMEOUT, check=False)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            say(f"compaction failed, continuing without it ({exc})")
+    return [*cmd, "--resume", entry["id"]]
+
+
+# -------------------------------------------------------------------- main
+
+BUILDERS = {"claude": claude_command, "codex": codex_command, "hermes": hermes_command}
+
+
+def can_resume(agent: str, entry: dict, cwd: str) -> tuple[bool, str]:
+    if not entry:
+        return False, "first launch"
+    if entry.get("cwd") != cwd and agent != "hermes":
+        return False, "working directory changed"
+    if agent == "claude":
+        ok = claude_exists(str(entry.get("id")))
+    else:
+        entry["id"] = entry.get("id") or (codex_find if agent == "codex" else hermes_find)(entry)
+        ok = bool(entry["id"])
+    return ok, "resuming" if ok else "previous session not found"
+
+
+def prepare(card: str, role: str, cmd: list[str], store: Path, limit: int, new: bool,
+            dry: bool = False) -> list[str]:
+    agent = Path(cmd[0]).name
+    if agent not in BUILDERS:
+        say(f"'{agent}' has no session support here, running it unchanged")
+        return cmd
+    if len(cmd) < 2:
+        raise SystemExit("card-agent: the task must be the last argument")
+    key = "|".join((role, agent, model_of(agent, cmd[1:])))
+    with locked(store, write=not dry) as data:
+        entry = dict(data.get(key) or {})
+        if pid_runs(entry.get("pid"), agent):
+            say(f"{role} session of {card} is still open (pid {entry['pid']}): send it the "
+                "follow-up in its terminal, or close it and launch again")
+            raise SystemExit(EXIT_BUSY)
+        cwd = os.getcwd()
+        resume, why = (False, "new session requested") if new else can_resume(agent, entry, cwd)
+        if not resume:
+            entry = {"generation": int(entry.get("generation") or 0) + 1, "runs": 0,
+                     "cwd": cwd, "started_at": time.time()}
+        full = BUILDERS[agent](cmd, entry, resume, limit if not dry or agent != "hermes" else 0)
+        entry.update(runs=entry["runs"] + 1, last_launch=time.time(), pid=os.getpid())
+        data[key] = entry
+        say(f"{card} {role} {agent}: {why}, run {entry['runs']} of session {entry['generation']}")
+    return full
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="card-agent", description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--card", required=True, help="card reference, e.g. KON-123")
+    parser.add_argument("--role", required=True, help="one session per role: coder, reviewer, orchestrator...")
+    parser.add_argument("--max-context", type=int, default=DEFAULT_MAX_CONTEXT, metavar="TOKENS",
+                        help="compact above this size (default: 0, each agent decides)")
+    parser.add_argument("--state-dir", default=os.environ.get("KAW_STATE_DIR", DEFAULT_STATE_DIR))
+    parser.add_argument("--new", action="store_true", help="start a fresh session for this role")
+    parser.add_argument("--dry-run", action="store_true", help="print the command, change nothing")
+    parser.add_argument("command", nargs=argparse.REMAINDER, help="-- agent [args...] task")
+    args = parser.parse_args(argv)
+    cmd = args.command[1:] if args.command[:1] == ["--"] else args.command
+    if not cmd:
+        parser.error("missing agent command")
+    store = Path(args.state_dir).expanduser() / "sessions" / f"{safe_name(args.card)}.json"
+    full = prepare(args.card, safe_name(args.role), cmd, store, args.max_context,
+                   args.new, args.dry_run)
+    if args.dry_run:
+        print(json.dumps(full, ensure_ascii=False))
+        return 0
+    try:
+        os.execvp(full[0], full)
+    except OSError as exc:
+        say(f"cannot run {full[0]}: {exc}")
+        return 127
+
+
+if __name__ == "__main__":
+    sys.exit(main())

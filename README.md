@@ -52,6 +52,10 @@ kan.bn board list ──poll──▶ kan-agent-watch ──brief + lock──�
 - **Unique session titles.** The brief carries a ready-to-copy command that renames the
   orchestrator session (`KON-123 · subject (dd/mm hh:mm)`), because one-shot Hermes sessions
   are never auto-titled.
+- **One session per card, across rounds.** Comment, move the card back to the ready list, and
+  the same orchestrator session continues with a short follow-up brief. The coder and the
+  reviewer each keep their own session too. Each agent handles its own
+  compaction. See [Sessions](docs/SESSIONS.md).
 - **Dry-run mode.** `--dry-run` (or a `DRY_RUN` marker in the state directory) logs what it
   would trigger and never launches anything.
 - **Shipped protocol skill.** A generic Hermes skill
@@ -78,14 +82,14 @@ kan.bn board list ──poll──▶ kan-agent-watch ──brief + lock──�
 ## Install
 
 ```sh
-git clone <your-fork> kan-agent-watch
+git clone https://github.com/wrouhli/kan-agent-watch.git
 cd kan-agent-watch
 ./install.sh
 ```
 
 `install.sh` installs:
 
-- `~/.local/bin/kan-agent-watch` and `~/.local/bin/card-worktree`
+- `~/.local/bin/kan-agent-watch`, `~/.local/bin/card-worktree` and `~/.local/bin/card-agent`
 - `~/.config/kan-agent-watch/config.toml` (from the example; edit `[kan]`)
 - `~/.config/kan-agent-watch/kan.env` (mode 600; put `KAN_API_TOKEN=...` in it)
 - `~/.config/kan-agent-watch/brief.md.tmpl` (the instructions your orchestrator reads)
@@ -185,6 +189,7 @@ Full guides live in [`docs/`](docs/README.md):
 - [Architecture](docs/ARCHITECTURE.md): tick lifecycle, trigger rules, locks, concurrency, failure modes.
 - [Orchestrators](docs/ORCHESTRATORS.md): Hermes, Claude Code, Codex, custom scripts, plus the shipped Hermes Kan skill.
 - [Executors](docs/EXECUTORS.md): worktrees and parallel execution agents.
+- [Sessions](docs/SESSIONS.md): resuming the same agent sessions from one round to the next.
 - [Brief template](docs/TEMPLATE.md): placeholders and writing your own protocol.
 - [Operations](docs/OPERATIONS.md): monitoring, state, recovery, backups, upgrades.
 - [Troubleshooting](docs/TROUBLESHOOTING.md) and [Security](docs/SECURITY.md).

@@ -4,6 +4,17 @@ All notable changes to kan-agent-watch are documented here.
 
 ## Unreleased
 
+## 0.2.0
+
+- Session reuse (`[sessions]`): the orchestrator, the coder and the reviewer each keep one
+  session per card, resumed on every round. Each agent compacts by its own rules, or
+  earlier with `max_context_tokens`. Off for existing configs. See [docs/SESSIONS.md](docs/SESSIONS.md).
+- `bin/card-agent`: launcher that remembers and resumes Claude Code, Codex and Hermes
+  sessions; also usable alone.
+- `templates/followup.md.tmpl`: short brief for resumed sessions.
+- New placeholders `{{session_rules}}` and `{{full_brief}}`.
+- README: the clone command uses the real repository URL.
+
 - README and docs position kan-agent-watch as the self-hosted companion for the
   open-source Kan ([kanbn/kan](https://github.com/kanbn/kan)), with a self-hosted setup
   section in the install guide.

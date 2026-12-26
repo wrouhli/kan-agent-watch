@@ -308,5 +308,59 @@ class ConcurrencyLoopTest(WatcherTestBase):
         self.assertTrue(cfg.dryrun_state_file.exists())
 
 
+class SessionReuseTest(WatcherTestBase):
+    CARD = {"cardNumber": 7, "publicId": "cid", "title": "Card"}
+    BOARD = {"name": "B", "publicId": "b1", "readyListName": "Ready", "readyListPublicId": "r"}
+
+    def reuse_cfg(self):
+        return self.cfg(sessions_reuse=True, followup_template=TEMPLATE.with_name("followup.md.tmpl"))
+
+    def tick(self, cfg, comment):
+        act = {"user": {"id": "u-human"}, "type": "card.updated.comment.added",
+               "createdAt": datetime.now().isoformat() + "Z", "comment": comment}
+        done = type("Done", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+        with patch.object(self.m, "load_credentials", return_value=("http://kan.test", "tok")), \
+             patch.object(self.m, "resolve_workspace", return_value=("ws", {"u-human": {"email": "me@test"}})), \
+             patch.object(self.m, "list_project_boards", return_value=[self.BOARD]), \
+             patch.object(self.m, "ready_cards", return_value=[self.CARD]), \
+             patch.object(self.m, "card_activities", return_value=[act]), \
+             patch.object(self.m, "running_orchestrators", return_value=(set(), {})), \
+             patch.object(self.m, "resolve_runner", return_value="systemd"), \
+             patch.object(self.m.subprocess, "run", return_value=done) as run:
+            self.assertEqual(self.m.run(False, cfg), 0)
+        for lock in cfg.lock_dir.glob("*.json"):
+            lock.unlink()
+        cmd = run.call_args.args[0]
+        return cmd, Path(cmd[-1]).read_text()
+
+    def test_off_by_default(self):
+        cfg = self.cfg()
+        self.assertFalse(cfg.sessions_reuse)
+        cmd, brief = self.tick(cfg, "go")
+        self.assertNotIn("--role", cmd)
+        self.assertIn("starts a new session", brief)
+
+    def test_first_followup_then_fresh(self):
+        cfg = self.reuse_cfg()
+        cmd, brief = self.tick(cfg, "go")
+        self.assertIn("orchestrator", cmd)
+        self.assertIn("## Git isolation", brief)
+        self.assertIn("--card KON-7 --role ROLE", brief)
+        self.assertNotIn("--max-context", cmd)
+        self.assertIn("--max-context", self.m.card_agent_args(self.cfg(sessions_max_context=150_000), "K", "coder"))
+        registry = cfg.state_dir / "sessions" / "KON-7.json"
+        registry.parent.mkdir()
+        registry.write_text('{"orchestrator|hermes|": {}}')
+        cmd, brief = self.tick(cfg, "also fix the footer")
+        self.assertNotIn("--new", cmd)
+        self.assertTrue(brief.startswith("# Follow-up on KON-7"))
+        self.assertIn("also fix the footer", brief)
+        self.assertIn(".full.md", brief)
+        self.assertNotIn("{{", brief)
+        cmd, brief = self.tick(cfg, "Fresh session please")
+        self.assertIn("--new", cmd)
+        self.assertIn("## Git isolation", brief)
+
+
 if __name__ == "__main__":
     unittest.main()

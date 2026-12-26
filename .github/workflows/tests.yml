@@ -20,7 +20,7 @@ jobs:
           python-version: ${{ matrix.python }}
       - name: Byte-compile and shell syntax
         run: |
-          python3 -m py_compile bin/kan-agent-watch
+          python3 -m py_compile bin/kan-agent-watch bin/card-agent
           bash -n bin/card-worktree
           bash -n install.sh
       - name: Offline test suite
@@ -39,6 +39,8 @@ jobs:
           HOME="$RUNNER_TEMP/kaw-home" bash install.sh --no-systemd
           test -x "$RUNNER_TEMP/kaw-home/.local/bin/kan-agent-watch"
           test -x "$RUNNER_TEMP/kaw-home/.local/bin/card-worktree"
+          test -x "$RUNNER_TEMP/kaw-home/.local/bin/card-agent"
+          test -f "$RUNNER_TEMP/kaw-home/.config/kan-agent-watch/followup.md.tmpl"
           test -f "$RUNNER_TEMP/kaw-home/.config/kan-agent-watch/config.toml"
           test -f "$RUNNER_TEMP/kaw-home/.config/kan-agent-watch/skills/kan-board-operations/SKILL.md"
           test -f "$RUNNER_TEMP/kaw-home/.hermes/skills/productivity/kan-board-operations/SKILL.md"
