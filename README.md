@@ -4,11 +4,56 @@
 [![Companion for self-hosted Kan](https://img.shields.io/badge/companion-self--hosted%20Kan-6b4fbb)](https://github.com/kanbn/kan)
 [![Author: Wahid Rouhli](https://img.shields.io/badge/author-wahidrouhli.com-0b7285)](https://www.wahidrouhli.com)
 
-A small, dependency-free watcher that turns a [Kan](https://github.com/kanbn/kan) board into
-an automation queue for AI agents. Built for the **open-source, self-hosted Kan**: point it
-at your own instance and let your own agents (Hermes Agent, Claude Code, Codex, any CLI)
-pick up cards unattended. It speaks the same REST API as the hosted
-[kan.bn](https://kan.bn) service, so either deployment works.
+**Comment on a Kan card, and your AI agent starts working on it.**
+
+kan-agent-watch connects a self-hosted [Kan](https://github.com/kanbn/kan) board to your own
+agents: Claude Code, Codex, Hermes Agent, or any CLI. It is small, has no third-party
+dependency, and only reads your board.
+
+## The problem it solves
+
+Kan webhooks fire when a card is created, updated, moved, archived, unarchived or deleted.
+**They do not fire when someone comments** (checked against the Kan source on 2026-12-31).
+If your instructions live in comments, a webhook cannot start your agent.
+
+Polling fixes that, but a naive one-minute loop creates two new problems:
+
+- a second agent starts on a card while the first one is still working;
+- the agent answers its own comment, forever.
+
+kan-agent-watch polls for you and handles both: **one lock per card**, and an
+**anti-loop guard** that ignores the orchestrator's own comments.
+
+| You do this | What happens |
+| --- | --- |
+| Comment on a card in the "Ready for agent" list | A session starts, with your comment in its brief |
+| Comment again while the agent is working | The comment waits. It is picked up after the session ends, once the card is in the ready list |
+| The orchestrator comments on the card | Nothing is triggered |
+| The session dies without cleaning up | The lock is released and the next run is told about it |
+
+Long comments are shortened in the brief, so the agent is told to read the full card too.
+
+## The watcher and the skill
+
+Starting an agent is half of the job. It also has to know how to behave on your board, so
+the repository ships two parts:
+
+- **The watcher** decides when an agent starts.
+- **The skill**, [`kan-board-operations`](skills/kan-board-operations/SKILL.md), tells the
+  agent what to do next: read the card and all its activity, move it to "In progress", do
+  or delegate the work, comment the result, move it to "In review", release the lock.
+
+`install.sh` installs the skill for Hermes Agent and keeps your own version if you already
+have one. With Claude Code or Codex, put the same protocol in your brief or instructions:
+see [Orchestrators](docs/ORCHESTRATORS.md). Rename the columns to match your board.
+
+The lock is enforced by code. The skill is written instructions: an agent can still get
+them wrong, so keep a human review at the end.
+
+## How it fits together
+
+It speaks the same REST API as the hosted [kan.bn](https://kan.bn) service, so either
+deployment works.
 
 The hosted kan.bn service ships its own managed agent features and runs them for you.
 Self-hosters run their own agents and need the glue: a dispatcher queue, trigger rules,

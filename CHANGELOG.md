@@ -4,6 +4,8 @@ All notable changes to kan-agent-watch are documented here.
 
 ## Unreleased
 
+- README opens on the problem it solves: Kan webhooks do not cover comments.
+
 ## 0.2.0
 
 - Session reuse (`[sessions]`): the orchestrator, the coder and the reviewer each keep one
