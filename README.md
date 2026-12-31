@@ -33,6 +33,23 @@ kan-agent-watch polls for you and handles both: **one lock per card**, and an
 
 Long comments are shortened in the brief, so the agent is told to read the full card too.
 
+## The watcher and the skill
+
+Starting an agent is half of the job. It also has to know how to behave on your board, so
+the repository ships two parts:
+
+- **The watcher** decides when an agent starts.
+- **The skill**, [`kan-board-operations`](skills/kan-board-operations/SKILL.md), tells the
+  agent what to do next: read the card and all its activity, move it to "In progress", do
+  or delegate the work, comment the result, move it to "In review", release the lock.
+
+`install.sh` installs the skill for Hermes Agent and keeps your own version if you already
+have one. With Claude Code or Codex, put the same protocol in your brief or instructions:
+see [Orchestrators](docs/ORCHESTRATORS.md). Rename the columns to match your board.
+
+The lock is enforced by code. The skill is written instructions: an agent can still get
+them wrong, so keep a human review at the end.
+
 ## How it fits together
 
 It speaks the same REST API as the hosted [kan.bn](https://kan.bn) service, so either
